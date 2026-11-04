@@ -20,3 +20,13 @@ If you wish to use this plugin on a 1.16.5 server (newer versions do not need th
 
 #### Folia
 This fork also supports [Folia](https://papermc.io/folia). Folia-aware scheduling is used throughout (RegionScheduler / EntityScheduler / GlobalRegionScheduler via the RoseGarden scheduler layer), region ownership is checked before any cross-region state access, and per-chunk region-local maintenance replaces the world-wide entity rescans. On Folia, spawner spawning runs on the region that owns the spawner (vanilla already ticks spawners there), so the `spawn-async` spawner setting has no effect — its async offloading happens only on Paper/Spigot.
+
+### Building from source
+
+The Maven multi-module build is the canonical build. Use Maven 3.9+ and a JDK 25 installation, then run from the repository root. Legacy Gradle files are retained temporarily as a fallback until the Maven package is verified:
+
+```shell
+mvn clean package
+```
+
+The assembled plugin JAR is written to `distribution/target/RoseStacker-1.5.43-SNAPSHOT.jar`. NMS modules using Mojang mappings are remapped to the runtime Spigot namespace by SpecialSource during the package phase. The Paper API build can be overridden with `-DpaperApiVersion=...` if the configured build is unavailable.
