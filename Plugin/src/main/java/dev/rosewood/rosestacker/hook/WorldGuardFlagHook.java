@@ -7,6 +7,8 @@ import com.sk89q.worldguard.bukkit.WorldGuardPlugin;
 import com.sk89q.worldguard.protection.flags.Flag;
 import com.sk89q.worldguard.protection.flags.Flags;
 import com.sk89q.worldguard.protection.flags.StateFlag;
+import com.sk89q.worldguard.protection.flags.registry.FlagConflictException;
+import com.sk89q.worldguard.protection.flags.registry.FlagRegistry;
 import com.sk89q.worldguard.protection.regions.RegionQuery;
 import dev.rosewood.rosestacker.config.SettingKey;
 import org.bukkit.Location;
@@ -26,8 +28,28 @@ public class WorldGuardFlagHook {
         if (!SettingKey.MISC_WORLDGUARD_REGION.get())
             return;
 
-        flag = new StateFlag("rosestacker", true);
-        WorldGuard.getInstance().getFlagRegistry().register(flag);
+        FlagRegistry registry = WorldGuard.getInstance().getFlagRegistry();
+        Flag<?> existingFlag = registry.get("rosestacker");
+        if (existingFlag instanceof StateFlag stateFlag) {
+            // WorldGuard keeps custom flags globally after the registering plugin is unloaded.
+            // Reuse the existing object so PlugMan reloads do not fail with a duplicate-name error.
+            flag = stateFlag;
+            return;
+        }
+
+        if (existingFlag != null) {
+            flag = null;
+            return;
+        }
+
+        StateFlag newFlag = new StateFlag("rosestacker", true);
+        try {
+            registry.register(newFlag);
+            flag = newFlag;
+        } catch (FlagConflictException e) {
+            Flag<?> registeredFlag = registry.get("rosestacker");
+            flag = registeredFlag instanceof StateFlag stateFlag ? stateFlag : null;
+        }
     }
 
     /**
@@ -36,7 +58,7 @@ public class WorldGuardFlagHook {
      * @param location The Location to test
      */
     public static boolean testLocation(Location location) {
-        if (!SettingKey.MISC_WORLDGUARD_REGION.get())
+        if (!SettingKey.MISC_WORLDGUARD_REGION.get() || flag == null)
             return true;
 
         RegionQuery regionQuery = WorldGuard.getInstance().getPlatform().getRegionContainer().createQuery();

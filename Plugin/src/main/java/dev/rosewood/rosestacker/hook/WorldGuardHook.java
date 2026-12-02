@@ -28,6 +28,13 @@ public class WorldGuardHook {
     }
 
     /**
+     * Clears the cached dependency state so a plugin manager reload can re-evaluate WorldGuard.
+     */
+    public static void reset() {
+        enabled = null;
+    }
+
+    /**
      * Tests if the given Location is within a WorldGuard region that has our flag
      *
      * @param location The Location to test

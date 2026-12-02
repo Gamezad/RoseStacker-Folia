@@ -65,6 +65,14 @@ public final class RoseStackerAPI {
     }
 
     /**
+     * Clears the cached API instance during plugin shutdown so a reload does not keep the old plugin
+     * instance reachable through this classloader's static state.
+     */
+    public static void reset() {
+        instance = null;
+    }
+
+    /**
      * @return the currently installed version of the plugin
      */
     @NotNull

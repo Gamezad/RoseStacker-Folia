@@ -21,7 +21,8 @@ import org.bukkit.entity.Entity;
 public final class FoliaCompat {
 
     private static final boolean FOLIA = NMSUtil.isFolia();
-    private static volatile boolean regionsTicking;
+    private static final String REGIONS_TICKING_PROPERTY = "dev.rosewood.rosestacker.folia.regions-ticking";
+    private static volatile boolean regionsTicking = FOLIA && isRegionsTickingPropertySet();
 
     private FoliaCompat() {
 
@@ -41,13 +42,43 @@ public final class FoliaCompat {
      */
     public static void markRegionsTicking() {
         regionsTicking = true;
+        try {
+            // RegionizedServerInitEvent is only fired once per server process. Persist this runtime
+            // state outside this plugin classloader so a PlugMan unload/reload can recognize that the
+            // server is already region-ticking before its new listener has a chance to receive the event.
+            System.setProperty(REGIONS_TICKING_PROPERTY, "true");
+        } catch (SecurityException ignored) {
+            // The live tick-thread check below still covers a plugin loaded from a running region.
+        }
     }
 
     /**
      * @return true if Folia regions may be ticking in parallel (plugin startup work is still single threaded before this)
      */
     public static boolean isRegionsTicking() {
+        if (!regionsTicking && FOLIA && isFoliaTickThread())
+            markRegionsTicking();
+
         return regionsTicking;
+    }
+
+    private static boolean isRegionsTickingPropertySet() {
+        try {
+            return Boolean.parseBoolean(System.getProperty(REGIONS_TICKING_PROPERTY, "false"));
+        } catch (SecurityException ignored) {
+            return false;
+        }
+    }
+
+    private static boolean isFoliaTickThread() {
+        for (Class<?> threadClass = Thread.currentThread().getClass(); threadClass != null; threadClass = threadClass.getSuperclass()) {
+            String className = threadClass.getName();
+            if (className.equals("ca.spottedleaf.moonrise.common.util.TickThread")
+                    || className.equals("io.papermc.paper.threadedregions.TickThread"))
+                return true;
+        }
+
+        return false;
     }
 
     /**
@@ -61,10 +92,11 @@ public final class FoliaCompat {
         if (!FOLIA || entity == null)
             return true;
 
-        if (!regionsTicking)
+        if (!isRegionsTicking())
             return true; // Startup is single threaded until the region threads start ticking
 
-        return RoseStacker.getInstance().getScheduler().isEntityThread(entity);
+        RoseStacker roseStacker = RoseStacker.getInstance();
+        return roseStacker != null && roseStacker.getScheduler().isEntityThread(entity);
     }
 
     /**
@@ -78,10 +110,11 @@ public final class FoliaCompat {
         if (!FOLIA || location == null || location.getWorld() == null)
             return true;
 
-        if (!regionsTicking)
+        if (!isRegionsTicking())
             return true; // Startup is single threaded until the region threads start ticking
 
-        return RoseStacker.getInstance().getScheduler().isLocationThread(location);
+        RoseStacker roseStacker = RoseStacker.getInstance();
+        return roseStacker != null && roseStacker.getScheduler().isLocationThread(location);
     }
 
     /**
@@ -92,10 +125,11 @@ public final class FoliaCompat {
      * @return true if the current thread may read/mutate the block directly
      */
     public static boolean canUseBlock(Block block) {
-        if (!FOLIA || block == null)
+        if (!FOLIA || block == null || !isRegionsTicking())
             return true;
 
-        return RoseStacker.getInstance().getScheduler().isLocationThread(block.getLocation());
+        RoseStacker roseStacker = RoseStacker.getInstance();
+        return roseStacker != null && roseStacker.getScheduler().isLocationThread(block.getLocation());
     }
 
 }

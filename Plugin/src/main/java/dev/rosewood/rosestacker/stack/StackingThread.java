@@ -39,6 +39,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
@@ -46,10 +47,10 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
-import java.util.stream.Collectors;
 import org.bukkit.Bukkit;
 import org.bukkit.Chunk;
 import org.bukkit.Location;
@@ -80,8 +81,18 @@ public class StackingThread implements StackingLogic, AutoCloseable {
      * {@link SettingKey#ENTITY_RESCAN_FREQUENCY}.
      */
     private final static long CHUNK_MAINTENANCE_INTERVAL = 60L;
+    private final static double ITEM_MERGE_INDEX_BUCKET_SIZE = 4.0;
+    private final static int FOLIA_ITEM_STACK_BATCH_SIZE = 2048;
+    private final static int FOLIA_ITEM_STACK_TASKS_PER_TICK = 128;
+    private final static int FOLIA_ITEM_NAMETAG_BATCH_SIZE = 2048;
+    private final static int FOLIA_ITEM_NAMETAG_TASKS_PER_TICK = 128;
+    private final static int FOLIA_ITEM_TASK_SPREAD_TICKS = 20;
 
     private final static Cache<UUID, Boolean> REMOVED_ENTITIES = CacheBuilder.newBuilder().expireAfterWrite(5, TimeUnit.SECONDS).build();
+
+    private record ItemMergeKey(UUID worldId, UUID owner, ItemStack itemStack) { }
+    private record ItemMergeBucket(int x, int y, int z) { }
+    private record ItemMergeIndexEntry(ItemMergeKey key, ItemMergeBucket bucket) { }
 
     private final RosePlugin rosePlugin;
     private final StackManager stackManager;
@@ -98,6 +109,10 @@ public class StackingThread implements StackingLogic, AutoCloseable {
 
     private final Map<UUID, StackedEntity> stackedEntities;
     private final Map<UUID, StackedItem> stackedItems;
+    private final Map<StackedItem, ItemMergeIndexEntry> indexedItemStacks;
+    private final Map<ItemMergeKey, Map<ItemMergeBucket, Set<StackedItem>>> itemMergeIndex;
+    private final Set<StackedItem> foliaItemStackTasksPending;
+    private final Set<StackedItem> foliaItemNametagTasksPending;
     private final Map<Chunk, StackChunkData> stackChunkData;
 
     private final boolean dynamicEntityTags, dynamicItemTags;
@@ -109,6 +124,8 @@ public class StackingThread implements StackingLogic, AutoCloseable {
     private volatile boolean updatingNametags;
     private volatile boolean updatingHolograms;
     private volatile boolean unstackingEntities;
+    private Iterator<StackedItem> foliaItemStackIterator;
+    private Iterator<StackedItem> foliaItemNametagIterator;
 
     public StackingThread(RosePlugin rosePlugin, StackManager stackManager, World targetWorld) {
         this.rosePlugin = rosePlugin;
@@ -120,7 +137,9 @@ public class StackingThread implements StackingLogic, AutoCloseable {
 
         if (!this.disabled) {
             this.entityStackTask = rosePlugin.getScheduler().runTaskTimerAsync(this::stackEntities, 5L, SettingKey.STACK_FREQUENCY.get());
-            this.itemStackTask = rosePlugin.getScheduler().runTaskTimerAsync(this::stackItems, 5L, SettingKey.ITEM_STACK_FREQUENCY.get());
+            this.itemStackTask = FoliaCompat.isFolia()
+                    ? rosePlugin.getScheduler().runTaskTimer(this::stackItems, 5L, SettingKey.ITEM_STACK_FREQUENCY.get())
+                    : rosePlugin.getScheduler().runTaskTimerAsync(this::stackItems, 5L, SettingKey.ITEM_STACK_FREQUENCY.get());
             this.nametagTask = rosePlugin.getScheduler().runTaskTimerAsync(this::processNametags, 5L, SettingKey.NAMETAG_UPDATE_FREQUENCY.get());
             this.hologramTask = rosePlugin.getScheduler().runTaskTimerAsync(this::updateHolograms, 5L, SettingKey.HOLOGRAM_UPDATE_FREQUENCY.get());
 
@@ -139,6 +158,10 @@ public class StackingThread implements StackingLogic, AutoCloseable {
 
         this.stackedEntities = new ConcurrentHashMap<>();
         this.stackedItems = new ConcurrentHashMap<>();
+        this.indexedItemStacks = new ConcurrentHashMap<>();
+        this.itemMergeIndex = new ConcurrentHashMap<>();
+        this.foliaItemStackTasksPending = ConcurrentHashMap.newKeySet();
+        this.foliaItemNametagTasksPending = ConcurrentHashMap.newKeySet();
         this.stackChunkData = new ConcurrentHashMap<>();
 
         this.dynamicEntityTags = SettingKey.ENTITY_DISPLAY_TAGS.get() && SettingKey.ENTITY_DYNAMIC_TAG_VIEW_RANGE_ENABLED.get();
@@ -256,7 +279,18 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         if (FoliaCompat.canUseEntity(entity)) {
             task.run();
         } else {
-            this.rosePlugin.getScheduler().runTaskAtEntity(entity, task);
+            ThreadUtils.runTaskAtEntity(entity, task);
+        }
+    }
+
+    /**
+     * Runs a Folia entity task after a small delay, so a large batch is distributed over multiple region ticks.
+     */
+    private void runOnEntityRegionLater(Entity entity, Runnable task, long delay) {
+        if (FoliaCompat.canUseEntity(entity)) {
+            task.run();
+        } else {
+            ThreadUtils.runTaskAtEntityLater(entity, task, delay);
         }
     }
 
@@ -431,27 +465,61 @@ public class StackingThread implements StackingLogic, AutoCloseable {
             return;
 
         boolean updateItemNametags = SettingKey.ITEM_DISPLAY_DESPAWN_TIMER_PLACEHOLDER.get();
+        int spreadTicks = (int) Math.max(1L, Math.min(FOLIA_ITEM_TASK_SPREAD_TICKS, SettingKey.ITEM_STACK_FREQUENCY.get()));
+        int batchLimit = Math.min(FOLIA_ITEM_STACK_BATCH_SIZE, FOLIA_ITEM_STACK_TASKS_PER_TICK * spreadTicks);
+        int inFlightCapacity = FOLIA_ITEM_STACK_BATCH_SIZE - this.foliaItemStackTasksPending.size();
+        if (inFlightCapacity <= 0)
+            return;
+
+        int count = Math.min(batchLimit, Math.min(inFlightCapacity, this.stackedItems.size()));
+        if (count == 0) {
+            this.foliaItemStackIterator = null;
+            return;
+        }
+
+        // Walk the live concurrent map over multiple passes instead of copying/scanning all entries on
+        // every pass. Stagger region tasks over the configured interval and keep each stack marked in-flight
+        // until its callback completes, preventing duplicate batches from building up on a slow region.
+        Iterator<StackedItem> iterator = this.foliaItemStackIterator;
+        if (iterator == null || !iterator.hasNext())
+            iterator = this.stackedItems.values().iterator();
 
         this.stackingItems = true;
         try {
-            for (StackedItem stackedItem : this.stackedItems.values()) {
+            for (int i = 0; i < count && iterator.hasNext(); i++) {
+                StackedItem stackedItem = iterator.next();
                 Item item = stackedItem.getItem();
-                if (item == null)
+                if (item == null) {
+                    this.removeItemStack(stackedItem);
+                    continue;
+                }
+                if (!this.foliaItemStackTasksPending.add(stackedItem))
                     continue;
 
-                this.runOnEntityRegion(item, () -> {
-                    if (this.isRemoved(item)) {
-                        this.removeItemStack(stackedItem);
-                        return;
-                    }
+                long delay = 1L + (i % spreadTicks);
+                try {
+                    this.runOnEntityRegionLater(item, () -> {
+                        try {
+                            if (this.isRemoved(item)) {
+                                this.removeItemStack(stackedItem);
+                                return;
+                            }
 
-                    if (updateItemNametags)
-                        stackedItem.updateDisplay();
+                            if (updateItemNametags)
+                                stackedItem.updateDisplay();
 
-                    this.tryStackItem(stackedItem);
-                });
+                            this.tryStackItem(stackedItem);
+                        } finally {
+                            this.foliaItemStackTasksPending.remove(stackedItem);
+                        }
+                    }, delay);
+                } catch (RuntimeException e) {
+                    this.foliaItemStackTasksPending.remove(stackedItem);
+                    throw e;
+                }
             }
         } finally {
+            this.foliaItemStackIterator = iterator.hasNext() ? iterator : null;
             this.stackingItems = false;
         }
     }
@@ -578,6 +646,10 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         if (playerCacheManager == null)
             return;
 
+        List<PlayerCacheManager.PlayerSnapshot> snapshots = playerCacheManager.getWorldSnapshots(this.targetWorld.getName());
+        if (snapshots.isEmpty())
+            return;
+
         this.updatingNametags = true;
         try {
             if (this.dynamicEntityTags) {
@@ -586,27 +658,94 @@ public class StackingThread implements StackingLogic, AutoCloseable {
                     if (livingEntity == null)
                         continue;
 
-                    this.runOnEntityRegion(livingEntity, () -> this.updateStackedEntityNametag(stackedEntity, playerCacheManager));
+                    this.runOnEntityRegion(livingEntity, () -> this.updateStackedEntityNametag(stackedEntity, snapshots));
                 }
             }
 
-            if (this.dynamicItemTags) {
-                for (StackedItem stackedItem : this.stackedItems.values()) {
-                    Item item = stackedItem.getItem();
-                    if (item == null)
-                        continue;
-
-                    this.runOnEntityRegion(item, () -> this.updateStackedItemNametag(stackedItem, playerCacheManager));
-                }
-            }
+            if (this.dynamicItemTags)
+                this.processItemNametagBatch(snapshots);
         } finally {
             this.updatingNametags = false;
         }
     }
 
-    private void updateStackedEntityNametag(StackedEntity stackedEntity, PlayerCacheManager playerCacheManager) {
+    private void processItemNametagBatch(List<PlayerCacheManager.PlayerSnapshot> snapshots) {
+        int maximumToExamine = this.stackedItems.size();
+        if (maximumToExamine == 0) {
+            this.foliaItemNametagIterator = null;
+            return;
+        }
+
+        int spreadTicks = (int) Math.max(1L, Math.min(FOLIA_ITEM_TASK_SPREAD_TICKS, SettingKey.NAMETAG_UPDATE_FREQUENCY.get()));
+        int batchLimit = Math.min(FOLIA_ITEM_NAMETAG_BATCH_SIZE, FOLIA_ITEM_NAMETAG_TASKS_PER_TICK * spreadTicks);
+        int inFlightCapacity = FOLIA_ITEM_NAMETAG_BATCH_SIZE - this.foliaItemNametagTasksPending.size();
+        if (inFlightCapacity <= 0)
+            return;
+        batchLimit = Math.min(batchLimit, inFlightCapacity);
+
+        Iterator<StackedItem> iterator = this.foliaItemNametagIterator;
+        if (iterator == null || !iterator.hasNext())
+            iterator = this.stackedItems.values().iterator();
+
+        int examined = 0;
+        int scheduled = 0;
+        while (examined < maximumToExamine && scheduled < batchLimit && iterator.hasNext()) {
+            StackedItem stackedItem = iterator.next();
+            examined++;
+            if (!this.isNearAnyPlayer(stackedItem, snapshots))
+                continue;
+
+            Item item = stackedItem.getItem();
+            if (item == null) {
+                this.removeItemStack(stackedItem);
+                continue;
+            }
+            if (!this.foliaItemNametagTasksPending.add(stackedItem))
+                continue;
+
+            long delay = 1L + (scheduled % spreadTicks);
+            try {
+                this.runOnEntityRegionLater(item, () -> {
+                    try {
+                        this.updateStackedItemNametag(stackedItem, snapshots);
+                    } finally {
+                        this.foliaItemNametagTasksPending.remove(stackedItem);
+                    }
+                }, delay);
+                scheduled++;
+            } catch (RuntimeException e) {
+                this.foliaItemNametagTasksPending.remove(stackedItem);
+                throw e;
+            }
+        }
+
+        this.foliaItemNametagIterator = iterator.hasNext() ? iterator : null;
+    }
+
+    private boolean isNearAnyPlayer(StackedItem stackedItem, List<PlayerCacheManager.PlayerSnapshot> snapshots) {
+        String worldName = stackedItem.getLastKnownWorldName();
+        double x = stackedItem.getLastKnownX();
+        double y = stackedItem.getLastKnownY();
+        double z = stackedItem.getLastKnownZ();
+        if (worldName == null || !Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z))
+            return false;
+
+        for (PlayerCacheManager.PlayerSnapshot snapshot : snapshots) {
+            if (!worldName.equals(snapshot.getWorldName()))
+                continue;
+
+            double dx = snapshot.getX() - x;
+            double dy = snapshot.getY() - y;
+            double dz = snapshot.getZ() - z;
+            if (dx * dx + dy * dy + dz * dz <= StackerUtils.ASSUMED_ENTITY_VISIBILITY_RANGE)
+                return true;
+        }
+        return false;
+    }
+
+    private void updateStackedEntityNametag(StackedEntity stackedEntity, List<PlayerCacheManager.PlayerSnapshot> snapshots) {
         LivingEntity entity = stackedEntity.getEntity();
-        if (entity == null || this.isRemoved(entity))
+        if (entity == null || this.isRemoved(entity) || !FoliaCompat.canUseEntity(entity))
             return;
 
         NMSHandler nmsHandler = NMSAdapter.getHandler();
@@ -615,74 +754,82 @@ public class StackingThread implements StackingLogic, AutoCloseable {
 
         Location entityLocation = entity.getLocation();
         double particleHeight = entity.getEyeHeight(true) + 0.75;
-        boolean displayStackingToolParticles;
 
-        for (PlayerCacheManager.PlayerSnapshot snapshot : playerCacheManager.getWorldSnapshots(this.targetWorld.getName())) {
+        for (PlayerCacheManager.PlayerSnapshot snapshot : snapshots) {
+            if (!snapshot.isValid() || !this.targetWorld.getName().equals(snapshot.getWorldName()))
+                continue;
+
             double dx = snapshot.getX() - entityLocation.getX();
             double dy = snapshot.getY() - entityLocation.getY();
             double dz = snapshot.getZ() - entityLocation.getZ();
             double distanceSqrd = dx * dx + dy * dy + dz * dz;
-
             if (distanceSqrd > StackerUtils.ASSUMED_ENTITY_VISIBILITY_RANGE)
                 continue;
 
-            Player player = Bukkit.getPlayer(snapshot.getPlayerId());
+            Player player = snapshot.getPlayer();
             if (player == null)
                 continue;
 
             boolean visible = distanceSqrd < this.entityDynamicViewRangeSqrd;
-            if (visible && this.entityDynamicWallDetection) {
+            if (visible && this.entityDynamicWallDetection && FoliaCompat.canUseEntity(player)) {
                 try {
                     visible &= EntityUtils.hasLineOfSight(player, entity, 0.75, true);
                 } catch (Throwable e) {
-                    // The raycast crossed into a region we don't own; treat as visible rather than failing
+                    // The raycast crossed into a region we don't own; keep the distance-based visibility.
                 }
             }
 
+            // NMSHandler reads the entity id on this region and routes the packet to the player's region.
             nmsHandler.updateEntityNameTagForPlayer(player, entity, displayName, displayNameVisible && visible);
 
-            // Spawn particles for holding the stacking tool
-            displayStackingToolParticles = snapshot.isStackingTool();
-            if (visible && displayStackingToolParticles) {
-                Location location = entityLocation.clone().add(0, particleHeight, 0);
-                DustOptions dustOptions;
-                if (PersistentDataUtils.isUnstackable(entity)) {
-                    dustOptions = StackerUtils.UNSTACKABLE_DUST_OPTIONS;
-                } else {
-                    dustOptions = StackerUtils.STACKABLE_DUST_OPTIONS;
-                }
-                player.spawnParticle(VersionUtils.DUST, location, 1, 0.0, 0.0, 0.0, 0.0, dustOptions);
+            if (visible && snapshot.isStackingTool()) {
+                Location particleLocation = entityLocation.clone().add(0, particleHeight, 0);
+                DustOptions dustOptions = PersistentDataUtils.isUnstackable(entity)
+                        ? StackerUtils.UNSTACKABLE_DUST_OPTIONS
+                        : StackerUtils.STACKABLE_DUST_OPTIONS;
+                ThreadUtils.runOnPrimary(player, () -> {
+                    if (!FoliaCompat.canUseEntity(player) || !player.isOnline() || !FoliaCompat.canUseLocation(particleLocation))
+                        return;
+
+                    try {
+                        player.spawnParticle(VersionUtils.DUST, particleLocation, 1, 0.0, 0.0, 0.0, 0.0, dustOptions);
+                    } catch (Throwable ignored) {
+                        // The target location may have changed regions between the snapshot and this task.
+                    }
+                });
             }
         }
     }
 
-    private void updateStackedItemNametag(StackedItem stackedItem, PlayerCacheManager playerCacheManager) {
+    private void updateStackedItemNametag(StackedItem stackedItem, List<PlayerCacheManager.PlayerSnapshot> snapshots) {
         Item item = stackedItem.getItem();
-        if (item == null || this.isRemoved(item) || !item.isCustomNameVisible())
+        if (item == null || !FoliaCompat.canUseEntity(item) || this.isRemoved(item) || !item.isCustomNameVisible())
             return;
 
         NMSHandler nmsHandler = NMSAdapter.getHandler();
         Location itemLocation = item.getLocation();
 
-        for (PlayerCacheManager.PlayerSnapshot snapshot : playerCacheManager.getWorldSnapshots(this.targetWorld.getName())) {
+        for (PlayerCacheManager.PlayerSnapshot snapshot : snapshots) {
+            if (!snapshot.isValid() || !this.targetWorld.getName().equals(snapshot.getWorldName()))
+                continue;
+
             double dx = snapshot.getX() - itemLocation.getX();
             double dy = snapshot.getY() - itemLocation.getY();
             double dz = snapshot.getZ() - itemLocation.getZ();
             double distanceSqrd = dx * dx + dy * dy + dz * dz;
-
             if (distanceSqrd > StackerUtils.ASSUMED_ENTITY_VISIBILITY_RANGE)
                 continue;
 
-            Player player = Bukkit.getPlayer(snapshot.getPlayerId());
+            Player player = snapshot.getPlayer();
             if (player == null)
                 continue;
 
             boolean visible = distanceSqrd < this.itemDynamicViewRangeSqrd;
-            if (visible && this.itemDynamicWallDetection) {
+            if (visible && this.itemDynamicWallDetection && FoliaCompat.canUseEntity(player)) {
                 try {
                     visible &= EntityUtils.hasLineOfSight(player, item, 0.75, true);
                 } catch (Throwable e) {
-                    // The raycast crossed into a region we don't own; treat as visible rather than failing
+                    // The raycast crossed into a region we don't own; keep the distance-based visibility.
                 }
             }
 
@@ -702,9 +849,8 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         }
     }
 
-    @Override
-    public void close() {
-        // Cancel tasks
+    public void cancelTasks() {
+        // Cancel the world-level tasks before the stack state is persisted.
         if (this.entityStackTask != null)
             this.entityStackTask.cancel();
 
@@ -733,9 +879,26 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         }
         this.chunkMaintenanceTasks.clear();
         this.chunkMaintenanceCycles.clear();
+    }
 
-        // Save all data
-        this.saveAllData(true);
+    @Override
+    public void close() {
+        this.cancelTasks();
+
+        // StackManager persists data before closing, routing Folia saves to each owning region.
+        this.clearInMemoryData();
+    }
+
+    private void clearInMemoryData() {
+        this.stackChunkData.clear();
+        this.stackedEntities.clear();
+        this.stackedItems.clear();
+        this.indexedItemStacks.clear();
+        this.itemMergeIndex.clear();
+        this.foliaItemStackTasksPending.clear();
+        this.foliaItemNametagTasksPending.clear();
+        this.foliaItemStackIterator = null;
+        this.foliaItemNametagIterator = null;
     }
 
     /**
@@ -755,7 +918,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
 
         // Region tasks are keyed by chunk coordinates; they run on whichever region owns the chunk
         Location center = new Location(this.targetWorld, (chunk.getX() << 4) + 8, (this.targetWorld.getMinHeight() + this.targetWorld.getMaxHeight()) / 2, (chunk.getZ() << 4) + 8);
-        ScheduledTask task = this.rosePlugin.getScheduler().runTaskTimerAtLocation(center, () -> this.runChunkMaintenance(chunk.getX(), chunk.getZ()), 5L, CHUNK_MAINTENANCE_INTERVAL);
+        ScheduledTask task = ThreadUtils.runTaskTimerAtLocation(center, () -> this.runChunkMaintenance(chunk.getX(), chunk.getZ()), 5L, CHUNK_MAINTENANCE_INTERVAL);
         this.chunkMaintenanceTasks.put(key, task);
     }
 
@@ -831,17 +994,42 @@ public class StackingThread implements StackingLogic, AutoCloseable {
             return;
 
         try {
+            boolean regionsTicking = FoliaCompat.isRegionsTicking();
             for (Chunk chunk : this.targetWorld.getLoadedChunks()) {
-                if (this.chunkMaintenanceTasks.containsKey(chunkKey(chunk.getX(), chunk.getZ())))
+                int chunkX = chunk.getX();
+                int chunkZ = chunk.getZ();
+                if (this.chunkMaintenanceTasks.containsKey(chunkKey(chunkX, chunkZ)))
                     continue; // Already covered by the startup scan or chunk load events
 
-                this.loadChunkEntities(Arrays.asList(chunk.getEntities()));
-                this.loadChunkBlocks(chunk);
-                this.onChunkLoaded(chunk);
+                if (regionsTicking) {
+                    // PlugMan may enable RoseStacker after Folia's one-time init event. The chunk list
+                    // can be enumerated globally, but chunk contents must be loaded on each chunk's region.
+                    Location location = new Location(this.targetWorld, (chunkX << 4) + 8, 0, (chunkZ << 4) + 8);
+                    ThreadUtils.runOnPrimary(location, () -> this.backfillChunkMaintenance(chunkX, chunkZ));
+                } else {
+                    this.backfillChunkMaintenance(chunkX, chunkZ);
+                }
             }
         } catch (Exception e) {
             this.rosePlugin.getLogger().warning("Folia: could not backfill chunk maintenance for world '" + this.targetWorld.getName() + "' (" + e.getMessage() + ")");
         }
+    }
+
+    private void backfillChunkMaintenance(int chunkX, int chunkZ) {
+        if (this.disabled || !FoliaCompat.isFolia())
+            return;
+
+        long key = chunkKey(chunkX, chunkZ);
+        Location location = new Location(this.targetWorld, (chunkX << 4) + 8, 0, (chunkZ << 4) + 8);
+        if (!FoliaCompat.canUseLocation(location)
+                || this.chunkMaintenanceTasks.containsKey(key)
+                || !this.targetWorld.isChunkLoaded(chunkX, chunkZ))
+            return;
+
+        Chunk chunk = this.targetWorld.getChunkAt(chunkX, chunkZ);
+        this.loadChunkEntities(Arrays.asList(chunk.getEntities()));
+        this.loadChunkBlocks(chunk);
+        this.onChunkLoaded(chunk);
     }
 
     private static long chunkKey(int chunkX, int chunkZ) {
@@ -940,6 +1128,8 @@ public class StackingThread implements StackingLogic, AutoCloseable {
 
     @Override
     public void removeItemStack(StackedItem stackedItem) {
+        this.removeItemMergeIndex(stackedItem);
+        this.clearPendingItemTasks(stackedItem);
         Item item = stackedItem.getItem();
         if (item != null) {
             UUID key = stackedItem.getItem().getUniqueId();
@@ -993,7 +1183,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
             for (StackedEntity stackedEntity : toRemove) {
                 LivingEntity entity = stackedEntity.getEntity();
                 this.setRemoved(entity);
-                this.rosePlugin.getScheduler().runTaskAtEntity(entity, () -> entity.remove());
+                ThreadUtils.runTaskAtEntity(entity, () -> entity.remove());
             }
         } else {
             toRemove.stream().map(StackedEntity::getEntity).forEach(this::setRemoved);
@@ -1013,12 +1203,17 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         if (itemStackClearEvent.isCancelled())
             return 0;
 
+        for (StackedItem stackedItem : toRemove) {
+            this.removeItemMergeIndex(stackedItem);
+            this.clearPendingItemTasks(stackedItem);
+        }
+
         if (FoliaCompat.isFolia()) {
             // Each entity removal is routed to its owning region
             for (StackedItem stackedItem : toRemove) {
                 Item item = stackedItem.getItem();
                 this.setRemoved(item);
-                this.rosePlugin.getScheduler().runTaskAtEntity(item, () -> item.remove());
+                ThreadUtils.runTaskAtEntity(item, () -> item.remove());
             }
         } else {
             toRemove.stream().map(StackedItem::getItem).forEach(this::setRemoved);
@@ -1126,9 +1321,14 @@ public class StackingThread implements StackingLogic, AutoCloseable {
             item.removeMetadata(NEW_METADATA, this.rosePlugin);
         }
 
-        // Only update the display after stacking to avoid needing to calculate the name unnecessarily
-        if (newStackedItem.getStackSize() > 0)
-            newStackedItem.updateDisplay();
+        // Coalesce updates during large spawn bursts; thousands of merges into one stack should only
+        // rebuild its name once per tick, not once per spawned item.
+        if (newStackedItem.getStackSize() > 0) {
+            if (tryStack)
+                newStackedItem.updateDisplayLater();
+            else
+                newStackedItem.updateDisplay();
+        }
 
         return newStackedItem;
     }
@@ -1137,7 +1337,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
     public StackedBlock createBlockStack(Block block, int amount) {
         if (!FoliaCompat.canUseBlock(block)) {
             // Folia: block state may only be touched by the owning region, the stack appears asynchronously
-            this.rosePlugin.getScheduler().runTaskAtLocation(block.getLocation(), () -> this.createBlockStack(block, amount));
+            ThreadUtils.runTaskAtLocation(block.getLocation(), () -> this.createBlockStack(block, amount));
             return null;
         }
 
@@ -1154,7 +1354,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
     public StackedSpawner createSpawnerStack(Block block, int amount, boolean placedByPlayer) {
         if (!FoliaCompat.canUseBlock(block)) {
             // Folia: block state may only be touched by the owning region, the stack appears asynchronously
-            this.rosePlugin.getScheduler().runTaskAtLocation(block.getLocation(), () -> this.createSpawnerStack(block, amount, placedByPlayer));
+            ThreadUtils.runTaskAtLocation(block.getLocation(), () -> this.createSpawnerStack(block, amount, placedByPlayer));
             return null;
         }
 
@@ -1200,7 +1400,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
 
         if (!FoliaCompat.canUseLocation(location)) {
             // Folia: defer to the region that owns the spawn location, the stack appears asynchronously
-            this.rosePlugin.getScheduler().runTaskAtLocation(location, () -> this.preStackEntities(entityType, amount, location, spawnReason));
+            ThreadUtils.runTaskAtLocation(location, () -> this.preStackEntities(entityType, amount, location, spawnReason));
             return;
         }
 
@@ -1299,7 +1499,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
 
         if (!FoliaCompat.canUseLocation(location)) {
             // Folia: defer to the region that owns the drop location; the items appear asynchronously
-            this.rosePlugin.getScheduler().runTaskAtLocation(location, () -> this.preStackItems(items, location, dropNaturally));
+            ThreadUtils.runTaskAtLocation(location, () -> this.preStackItems(items, location, dropNaturally));
             return;
         }
 
@@ -1365,7 +1565,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
 
         if (!FoliaCompat.canUseLocation(location)) {
             // Folia: defer to the region that owns the drop location; the stack appears asynchronously
-            this.rosePlugin.getScheduler().runTaskAtLocation(location, () -> this.dropItemStack(itemStack, amount, location, dropNaturally));
+            ThreadUtils.runTaskAtLocation(location, () -> this.dropItemStack(itemStack, amount, location, dropNaturally));
             return null;
         }
 
@@ -1594,9 +1794,126 @@ public class StackingThread implements StackingLogic, AutoCloseable {
 
             stackedItems.forEach(DataUtils::writeStackedItem);
 
-            if (clearStored)
-                stackedItems.stream().map(StackedItem::getItem).map(Entity::getUniqueId).forEach(this.stackedItems::remove);
+            if (clearStored) {
+                for (StackedItem stackedItem : stackedItems) {
+                    this.removeItemMergeIndex(stackedItem);
+                    this.clearPendingItemTasks(stackedItem);
+                    Item item = stackedItem.getItem();
+                    if (item != null)
+                        this.stackedItems.remove(item.getUniqueId(), stackedItem);
+                }
+            }
         }
+    }
+
+    /**
+     * Saves all stack metadata from the region that owns its chunk or entity. This is used during a
+     * live PlugMan unload on Folia, where a plugin-disable callback may run on the global region and
+     * cannot directly read every world region.
+     *
+     * @return a future that completes when all region-local saves finish
+     */
+    public CompletableFuture<Void> saveAllDataOnOwningRegions() {
+        if (!FoliaCompat.isFolia() || !FoliaCompat.isRegionsTicking()) {
+            this.saveAllData(false);
+            return CompletableFuture.completedFuture(null);
+        }
+
+        List<CompletableFuture<Void>> saves = new ArrayList<>();
+        for (Chunk chunk : new ArrayList<>(this.stackChunkData.keySet())) {
+            int chunkX = chunk.getX();
+            int chunkZ = chunk.getZ();
+            Location location = new Location(this.targetWorld, (chunkX << 4) + 8, 0, (chunkZ << 4) + 8);
+            saves.add(this.runSaveOnLocation(location, () -> this.saveChunkBlocks(chunk, false)));
+        }
+
+        if (this.stackManager.isEntityStackingEnabled()) {
+            for (StackedEntity stackedEntity : new ArrayList<>(this.stackedEntities.values())) {
+                LivingEntity entity = stackedEntity.getEntity();
+                if (entity != null)
+                    saves.add(this.runSaveOnEntity(entity, () -> DataUtils.writeStackedEntity(stackedEntity)));
+            }
+        }
+
+        if (this.stackManager.isItemStackingEnabled()) {
+            for (StackedItem stackedItem : new ArrayList<>(this.stackedItems.values())) {
+                Item item = stackedItem.getItem();
+                if (item != null)
+                    saves.add(this.runSaveOnEntity(item, () -> DataUtils.writeStackedItem(stackedItem)));
+            }
+        }
+
+        return CompletableFuture.allOf(saves.toArray(CompletableFuture[]::new));
+    }
+
+    private CompletableFuture<Void> runSaveOnLocation(Location location, Runnable save) {
+        CompletableFuture<Void> future = new CompletableFuture<>();
+        Runnable task = () -> {
+            try {
+                if (!FoliaCompat.canUseLocation(location))
+                    throw new IllegalStateException("Folia save ran outside the chunk's owning region");
+                save.run();
+                future.complete(null);
+            } catch (Throwable e) {
+                future.completeExceptionally(e);
+            }
+        };
+
+        if (FoliaCompat.canUseLocation(location)) {
+            task.run();
+        } else {
+            try {
+                ScheduledTask scheduledTask = ThreadUtils.runTaskAtLocation(location, task);
+                future.whenComplete((ignored, throwable) -> {
+                    if (future.isCancelled()) {
+                        try {
+                            scheduledTask.cancel();
+                        } catch (Throwable ignoredCancel) {
+                            // The task may have already retired.
+                        }
+                    }
+                });
+            } catch (Throwable e) {
+                future.completeExceptionally(e);
+            }
+        }
+
+        return future;
+    }
+
+    private CompletableFuture<Void> runSaveOnEntity(Entity entity, Runnable save) {
+        CompletableFuture<Void> future = new CompletableFuture<>();
+        Runnable task = () -> {
+            try {
+                if (!FoliaCompat.canUseEntity(entity))
+                    throw new IllegalStateException("Folia save ran outside the entity's owning region");
+                save.run();
+                future.complete(null);
+            } catch (Throwable e) {
+                future.completeExceptionally(e);
+            }
+        };
+
+        if (FoliaCompat.canUseEntity(entity)) {
+            task.run();
+        } else {
+            try {
+                ScheduledTask scheduledTask = ThreadUtils.runTaskAtEntity(entity, task);
+                future.whenComplete((ignored, throwable) -> {
+                    if (future.isCancelled()) {
+                        try {
+                            scheduledTask.cancel();
+                        } catch (Throwable ignoredCancel) {
+                            // The task may have already retired.
+                        }
+                    }
+                });
+            } catch (Throwable e) {
+                future.completeExceptionally(e);
+            }
+        }
+
+        return future;
     }
 
     @Override
@@ -1611,11 +1928,8 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         stacks.addAll(this.stackedItems.values());
         this.saveChunkEntityStacks(stacks, false);
 
-        if (clearStored) {
-            this.stackChunkData.clear();
-            this.stackedEntities.clear();
-            this.stackedItems.clear();
-        }
+        if (clearStored)
+            this.clearInMemoryData();
     }
 
     /**
@@ -1639,7 +1953,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
                 continue;
 
             Chunk chunk = entry.getKey();
-            this.rosePlugin.getScheduler().runTaskAtLocation(anchor.getLocation(), () -> this.saveChunkBlocks(chunk, false));
+            ThreadUtils.runTaskAtLocation(anchor.getLocation(), () -> this.saveChunkBlocks(chunk, false));
         }
 
         // Entities and items: save each stack's data from the region that owns its entity
@@ -1648,7 +1962,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
             if (entity == null)
                 continue;
 
-            this.rosePlugin.getScheduler().runTaskAtEntity(entity, () -> DataUtils.writeStackedEntity(stackedEntity));
+            ThreadUtils.runTaskAtEntity(entity, () -> DataUtils.writeStackedEntity(stackedEntity));
         }
 
         for (StackedItem stackedItem : this.stackedItems.values()) {
@@ -1656,7 +1970,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
             if (item == null)
                 continue;
 
-            this.rosePlugin.getScheduler().runTaskAtEntity(item, () -> DataUtils.writeStackedItem(stackedItem));
+            ThreadUtils.runTaskAtEntity(item, () -> DataUtils.writeStackedItem(stackedItem));
         }
     }
 
@@ -1774,45 +2088,41 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         if (this.disabled)
             return;
 
-        if (!FoliaCompat.canUseEntity(stackedItem.getItem())) {
+        Item item = stackedItem.getItem();
+        if (item == null) {
+            this.removeItemMergeIndex(stackedItem);
+            return;
+        }
+
+        if (!FoliaCompat.canUseEntity(item)) {
             // Folia: entity state may only be touched by the owning region
-            this.runOnEntityRegion(stackedItem.getItem(), () -> this.tryStackItem(stackedItem));
+            this.runOnEntityRegion(item, () -> this.tryStackItem(stackedItem));
             return;
         }
 
         ItemStackSettings stackSettings = stackedItem.getStackSettings();
-        Item item = stackedItem.getItem();
-        if (stackSettings == null
-                || !stackSettings.isStackingEnabled()
-                || item.getPickupDelay() > 40
-                || !stackedItem.hasMoved()
-                || PersistentDataUtils.isUnstackable(item))
+        if (stackSettings == null || !stackSettings.isStackingEnabled() || this.isRemoved(item)) {
+            this.removeItemMergeIndex(stackedItem);
             return;
-
-        if (this.isRemoved(item))
-            return;
-
-        Predicate<Entity> predicate = x -> x.getType() == VersionUtils.ITEM;
-        Set<Item> nearbyItems = this.entityCacheManager.getNearbyEntities(stackedItem.getLocation(), SettingKey.ITEM_MERGE_RADIUS.get(), predicate)
-                .stream()
-                .map(x -> (Item) x)
-                .collect(Collectors.toSet());
-
-        Set<StackedItem> targetItems = new HashSet<>();
-        for (Item otherItem : nearbyItems) {
-            if (item == otherItem
-                    || otherItem.getPickupDelay() > 40
-                    || !item.getItemStack().isSimilar(otherItem.getItemStack())
-                    || !Objects.equals(item.getOwner(), otherItem.getOwner())
-                    || PersistentDataUtils.isUnstackable(otherItem)
-                    || this.isRemoved(otherItem))
-                continue;
-
-            StackedItem other = this.stackedItems.get(otherItem.getUniqueId());
-            if (other != null)
-                targetItems.add(other);
         }
 
+        if (item.getPickupDelay() > 40 || PersistentDataUtils.isUnstackable(item)) {
+            this.removeItemMergeIndex(stackedItem);
+            return;
+        }
+
+        // Keep the stack in a small spatial index even when it hasn't moved. Looking up the 16x16x16
+        // entity-cache section for every new item makes a pile of N items take O(N^2) work.
+        boolean moved = stackedItem.hasMoved();
+        this.updateItemMergeIndex(stackedItem);
+        if (!moved || stackedItem.getStackSize() >= stackSettings.getMaxStackSize())
+            return;
+
+        double mergeRadius = SettingKey.ITEM_MERGE_RADIUS.get();
+        if (mergeRadius < 0 || !Double.isFinite(mergeRadius))
+            return;
+
+        Set<StackedItem> targetItems = this.getNearbyStackedItems(stackedItem, mergeRadius);
         if (targetItems.isEmpty())
             return;
 
@@ -1846,7 +2156,6 @@ public class StackingThread implements StackingLogic, AutoCloseable {
             removed.getItem().setPickupDelay(100); // Don't allow the item we just merged to get picked up or stacked
 
             if (FoliaCompat.isFolia()) {
-                // The removed item is owned by this region (cache filter); remove inline like the original does on the primary thread
                 Item removedItem = removed.getItem();
                 if (removedItem != null)
                     ThreadUtils.runOnPrimary(removedItem, removedItem::remove);
@@ -1856,7 +2165,165 @@ public class StackingThread implements StackingLogic, AutoCloseable {
             this.removeItemStack(removed);
         }
 
-        headStack.updateDisplay();
+        this.updateItemMergeIndex(headStack);
+        headStack.updateDisplayLater();
+    }
+
+    private Set<StackedItem> getNearbyStackedItems(StackedItem stackedItem, double radius) {
+        Set<StackedItem> nearbyItems = new HashSet<>();
+        Item item = stackedItem.getItem();
+        if (item == null)
+            return nearbyItems;
+
+        Location location = item.getLocation();
+        ItemMergeIndexEntry currentEntry = this.indexedItemStacks.get(stackedItem);
+        if (currentEntry == null)
+            return nearbyItems;
+
+        ItemMergeKey key = currentEntry.key();
+        ItemStack itemStack = key.itemStack();
+        Map<ItemMergeBucket, Set<StackedItem>> buckets = this.itemMergeIndex.get(key);
+        if (buckets == null)
+            return nearbyItems;
+
+        int minX = (int) Math.floor((location.getX() - radius) / ITEM_MERGE_INDEX_BUCKET_SIZE);
+        int maxX = (int) Math.floor((location.getX() + radius) / ITEM_MERGE_INDEX_BUCKET_SIZE);
+        int minY = (int) Math.floor((location.getY() - radius) / ITEM_MERGE_INDEX_BUCKET_SIZE);
+        int maxY = (int) Math.floor((location.getY() + radius) / ITEM_MERGE_INDEX_BUCKET_SIZE);
+        int minZ = (int) Math.floor((location.getZ() - radius) / ITEM_MERGE_INDEX_BUCKET_SIZE);
+        int maxZ = (int) Math.floor((location.getZ() + radius) / ITEM_MERGE_INDEX_BUCKET_SIZE);
+        double x = location.getX();
+        double y = location.getY();
+        double z = location.getZ();
+        UUID owner = key.owner();
+
+        for (int bucketX = minX; bucketX <= maxX; bucketX++) {
+            for (int bucketY = minY; bucketY <= maxY; bucketY++) {
+                for (int bucketZ = minZ; bucketZ <= maxZ; bucketZ++) {
+                    Set<StackedItem> candidates = buckets.get(new ItemMergeBucket(bucketX, bucketY, bucketZ));
+                    if (candidates == null)
+                        continue;
+
+                    for (StackedItem candidate : candidates) {
+                        if (candidate == stackedItem)
+                            continue;
+
+                        Item otherItem = candidate.getItem();
+                        if (otherItem == null || !FoliaCompat.canUseEntity(otherItem))
+                            continue; // Another region owns it; it will be considered by its own region.
+
+                        if (this.stackedItems.get(otherItem.getUniqueId()) != candidate) {
+                            this.removeItemMergeIndex(candidate);
+                            continue;
+                        }
+
+                        ItemStackSettings otherSettings = candidate.getStackSettings();
+                        if (otherSettings == null || candidate.getStackSize() >= otherSettings.getMaxStackSize()
+                                || otherItem.getPickupDelay() > 40 || PersistentDataUtils.isUnstackable(otherItem)
+                                || this.isRemoved(otherItem)) {
+                            this.removeItemMergeIndex(candidate);
+                            continue;
+                        }
+
+                        if (!Objects.equals(owner, otherItem.getOwner()) || !itemStack.isSimilar(otherItem.getItemStack())) {
+                            this.updateItemMergeIndex(candidate);
+                            continue;
+                        }
+
+                        Location otherLocation = otherItem.getLocation();
+                        if (Math.abs(otherLocation.getX() - x) <= radius
+                                && Math.abs(otherLocation.getY() - y) <= radius
+                                && Math.abs(otherLocation.getZ() - z) <= radius)
+                            nearbyItems.add(candidate);
+                    }
+                }
+            }
+        }
+
+        return nearbyItems;
+    }
+
+    private void updateItemMergeIndex(StackedItem stackedItem) {
+        synchronized (stackedItem) {
+            Item item = stackedItem.getItem();
+            if (item == null || !FoliaCompat.canUseEntity(item))
+                return;
+
+            if (this.stackedItems.get(item.getUniqueId()) != stackedItem) {
+                this.removeItemMergeIndex(stackedItem);
+                return;
+            }
+
+            if (!item.getWorld().getUID().equals(this.targetWorld.getUID())) {
+                this.removeItemMergeIndex(stackedItem);
+                return;
+            }
+
+            ItemStackSettings stackSettings = stackedItem.getStackSettings();
+            if (stackSettings == null || !stackSettings.isStackingEnabled() || this.isRemoved(item)
+                    || item.getPickupDelay() > 40 || PersistentDataUtils.isUnstackable(item)
+                    || stackedItem.getStackSize() >= stackSettings.getMaxStackSize()) {
+                this.removeItemMergeIndex(stackedItem);
+                return;
+            }
+
+            Location location = item.getLocation();
+            ItemMergeBucket bucket = new ItemMergeBucket(
+                    (int) Math.floor(location.getX() / ITEM_MERGE_INDEX_BUCKET_SIZE),
+                    (int) Math.floor(location.getY() / ITEM_MERGE_INDEX_BUCKET_SIZE),
+                    (int) Math.floor(location.getZ() / ITEM_MERGE_INDEX_BUCKET_SIZE));
+            UUID owner = item.getOwner();
+            ItemStack currentItemStack = item.getItemStack();
+            ItemMergeIndexEntry previous = this.indexedItemStacks.get(stackedItem);
+            if (previous != null
+                    && previous.key().worldId().equals(this.targetWorld.getUID())
+                    && bucket.equals(previous.bucket())
+                    && Objects.equals(owner, previous.key().owner())
+                    && currentItemStack.isSimilar(previous.key().itemStack()))
+                return;
+
+            ItemStack itemStack = currentItemStack.clone();
+            itemStack.setAmount(1);
+            ItemMergeKey key = new ItemMergeKey(this.targetWorld.getUID(), owner, itemStack);
+            ItemMergeIndexEntry newEntry = new ItemMergeIndexEntry(key, bucket);
+
+            previous = this.indexedItemStacks.put(stackedItem, newEntry);
+            if (newEntry.equals(previous))
+                return;
+
+            if (previous != null)
+                this.removeItemMergeIndexEntry(stackedItem, previous);
+
+            this.itemMergeIndex.compute(key, (ignored, buckets) -> {
+                if (buckets == null)
+                    buckets = new ConcurrentHashMap<>();
+                buckets.computeIfAbsent(bucket, ignoredBucket -> ConcurrentHashMap.newKeySet()).add(stackedItem);
+                return buckets;
+            });
+        }
+    }
+
+    private void clearPendingItemTasks(StackedItem stackedItem) {
+        this.foliaItemStackTasksPending.remove(stackedItem);
+        this.foliaItemNametagTasksPending.remove(stackedItem);
+    }
+
+    private void removeItemMergeIndex(StackedItem stackedItem) {
+        synchronized (stackedItem) {
+            ItemMergeIndexEntry entry = this.indexedItemStacks.remove(stackedItem);
+            if (entry != null)
+                this.removeItemMergeIndexEntry(stackedItem, entry);
+        }
+    }
+
+    private void removeItemMergeIndexEntry(StackedItem stackedItem, ItemMergeIndexEntry entry) {
+        this.itemMergeIndex.computeIfPresent(entry.key(), (ignored, buckets) -> {
+            buckets.computeIfPresent(entry.bucket(), (ignoredBucket, stacks) -> {
+                stacks.remove(stackedItem);
+                return stacks.isEmpty() ? null : stacks;
+            });
+            return buckets.isEmpty() ? null : buckets;
+        });
     }
 
     public void transferExistingEntityStack(UUID entityUUID, StackedEntity stackedEntity, StackingThread toThread) {
@@ -1865,7 +2332,9 @@ public class StackingThread implements StackingLogic, AutoCloseable {
     }
 
     public void transferExistingItemStack(UUID entityUUID, StackedItem stackedItem, StackingThread toThread) {
-        this.stackedItems.remove(entityUUID);
+        this.stackedItems.remove(entityUUID, stackedItem);
+        this.removeItemMergeIndex(stackedItem);
+        this.clearPendingItemTasks(stackedItem);
         toThread.loadExistingItemStack(entityUUID, stackedItem);
     }
 
@@ -1877,6 +2346,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
     private void loadExistingItemStack(UUID entityUUID, StackedItem stackedItem) {
         stackedItem.updateItem();
         this.stackedItems.put(entityUUID, stackedItem);
+        this.updateItemMergeIndex(stackedItem);
     }
 
     private boolean isRemoved(Entity entity) {

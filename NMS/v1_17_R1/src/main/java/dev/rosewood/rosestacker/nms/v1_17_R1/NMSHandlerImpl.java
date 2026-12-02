@@ -21,6 +21,8 @@ import dev.rosewood.rosestacker.nms.v1_17_R1.storage.NBTEntityDataEntry;
 import dev.rosewood.rosestacker.nms.v1_17_R1.storage.NBTStackedEntityDataStorage;
 import dev.rosewood.rosestacker.nms.v1_17_R1.storage.SimpleStackedEntityDataStorage;
 import dev.rosewood.rosestacker.stack.StackedSpawner;
+import dev.rosewood.rosestacker.utils.FoliaCompat;
+import dev.rosewood.rosestacker.utils.ThreadUtils;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -226,28 +228,78 @@ public class NMSHandlerImpl implements NMSHandler {
 
     @Override
     public void updateEntityNameTagForPlayer(Player player, org.bukkit.entity.Entity entity, String customName, boolean customNameVisible) {
-        try {
-            List<SynchedEntityData.DataItem<?>> dataItems = new ArrayList<>();
-            Optional<Component> nameComponent = Optional.ofNullable(CraftChatMessage.fromStringOrNull(customName));
-            dataItems.add(new SynchedEntityData.DataItem<>(EntityDataSerializers.OPTIONAL_COMPONENT.createAccessor(2), nameComponent));
-            dataItems.add(new SynchedEntityData.DataItem<>(EntityDataSerializers.BOOLEAN.createAccessor(3), customNameVisible));
+        if (player == null || entity == null)
+            return;
 
-            ClientboundSetEntityDataPacket entityDataPacket = new ClientboundSetEntityDataPacket(entity.getEntityId(), new SynchedEntityDataWrapper(dataItems), false);
-            ((CraftPlayer) player).getHandle().connection.send(entityDataPacket);
-        } catch (Exception e) {
-            e.printStackTrace();
+        // Entity state (including the numeric entity id) is only safe on its owning region.
+        if (!FoliaCompat.canUseEntity(entity)) {
+            ThreadUtils.runOnPrimary(entity, () -> this.updateEntityNameTagForPlayer(player, entity, customName, customNameVisible));
+            return;
         }
+
+        if (!FoliaCompat.isFolia() && !Bukkit.isPrimaryThread()) {
+            ThreadUtils.runOnPrimary(entity, () -> this.updateEntityNameTagForPlayer(player, entity, customName, customNameVisible));
+            return;
+        }
+
+        int entityId;
+        try {
+            entityId = entity.getEntityId();
+        } catch (RuntimeException ignored) {
+            return; // Entity was retired or transferred between the ownership check and id lookup.
+        }
+        ThreadUtils.runOnPrimary(player, () -> {
+            if (!FoliaCompat.canUseEntity(player) || !player.isOnline())
+                return;
+
+            try {
+                List<SynchedEntityData.DataItem<?>> dataItems = new ArrayList<>();
+                Optional<Component> nameComponent = Optional.ofNullable(CraftChatMessage.fromStringOrNull(customName));
+                dataItems.add(new SynchedEntityData.DataItem<>(EntityDataSerializers.OPTIONAL_COMPONENT.createAccessor(2), nameComponent));
+                dataItems.add(new SynchedEntityData.DataItem<>(EntityDataSerializers.BOOLEAN.createAccessor(3), customNameVisible));
+
+                ClientboundSetEntityDataPacket entityDataPacket = new ClientboundSetEntityDataPacket(entityId, new SynchedEntityDataWrapper(dataItems), false);
+                ((CraftPlayer) player).getHandle().connection.send(entityDataPacket);
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+        });
     }
 
     @Override
     public void updateEntityNameTagVisibilityForPlayer(Player player, org.bukkit.entity.Entity entity, boolean customNameVisible) {
-        try {
-            List<SynchedEntityData.DataItem<?>> dataItems = Lists.newArrayList(new SynchedEntityData.DataItem<>(EntityDataSerializers.BOOLEAN.createAccessor(3), customNameVisible));
-            ClientboundSetEntityDataPacket entityDataPacket = new ClientboundSetEntityDataPacket(entity.getEntityId(), new SynchedEntityDataWrapper(dataItems), false);
-            ((CraftPlayer) player).getHandle().connection.send(entityDataPacket);
-        } catch (Exception e) {
-            e.printStackTrace();
+        if (player == null || entity == null)
+            return;
+
+        // Entity state (including the numeric entity id) is only safe on its owning region.
+        if (!FoliaCompat.canUseEntity(entity)) {
+            ThreadUtils.runOnPrimary(entity, () -> this.updateEntityNameTagVisibilityForPlayer(player, entity, customNameVisible));
+            return;
         }
+
+        if (!FoliaCompat.isFolia() && !Bukkit.isPrimaryThread()) {
+            ThreadUtils.runOnPrimary(entity, () -> this.updateEntityNameTagVisibilityForPlayer(player, entity, customNameVisible));
+            return;
+        }
+
+        int entityId;
+        try {
+            entityId = entity.getEntityId();
+        } catch (RuntimeException ignored) {
+            return; // Entity was retired or transferred between the ownership check and id lookup.
+        }
+        ThreadUtils.runOnPrimary(player, () -> {
+            if (!FoliaCompat.canUseEntity(player) || !player.isOnline())
+                return;
+
+            try {
+                List<SynchedEntityData.DataItem<?>> dataItems = Lists.newArrayList(new SynchedEntityData.DataItem<>(EntityDataSerializers.BOOLEAN.createAccessor(3), customNameVisible));
+                ClientboundSetEntityDataPacket entityDataPacket = new ClientboundSetEntityDataPacket(entityId, new SynchedEntityDataWrapper(dataItems), false);
+                ((CraftPlayer) player).getHandle().connection.send(entityDataPacket);
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+        });
     }
 
     @Override

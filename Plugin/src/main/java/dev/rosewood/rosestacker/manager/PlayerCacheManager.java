@@ -6,6 +6,7 @@ import dev.rosewood.rosegarden.scheduler.task.ScheduledTask;
 import dev.rosewood.rosestacker.config.SettingKey;
 import dev.rosewood.rosestacker.utils.FoliaCompat;
 import dev.rosewood.rosestacker.utils.ItemUtils;
+import dev.rosewood.rosestacker.utils.ThreadUtils;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -16,6 +17,7 @@ import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
@@ -45,6 +47,7 @@ public class PlayerCacheManager extends Manager implements Listener, AutoCloseab
         private volatile double x, y, z;
         private volatile boolean stackingTool;
         private volatile boolean valid;
+        private volatile Player player;
 
         private PlayerSnapshot(UUID playerId) {
             this.playerId = playerId;
@@ -79,11 +82,22 @@ public class PlayerCacheManager extends Manager implements Listener, AutoCloseab
             return this.valid;
         }
 
+        /**
+         * Returns the live Bukkit player reference for scheduling only. Callers must not inspect player
+         * state unless they are running on that player's owning region.
+         *
+         * @return the tracked player, or null if the player has gone offline
+         */
+        public Player getPlayer() {
+            return this.player;
+        }
+
     }
 
     private final Map<UUID, PlayerSnapshot> snapshots;
     private final Map<UUID, ScheduledTask> updateTasks;
     private long updateFrequency;
+    private volatile boolean trackingEnabled;
 
     public PlayerCacheManager(RosePlugin rosePlugin) {
         super(rosePlugin);
@@ -91,14 +105,16 @@ public class PlayerCacheManager extends Manager implements Listener, AutoCloseab
         this.snapshots = new ConcurrentHashMap<>();
         this.updateTasks = new ConcurrentHashMap<>();
 
-        if (FoliaCompat.isFolia())
-            Bukkit.getPluginManager().registerEvents(this, rosePlugin);
     }
 
     @Override
     public void reload() {
         if (!FoliaCompat.isFolia())
             return;
+
+        this.trackingEnabled = true;
+        HandlerList.unregisterAll(this);
+        Bukkit.getPluginManager().registerEvents(this, this.rosePlugin);
 
         long nametagFrequency = SettingKey.NAMETAG_UPDATE_FREQUENCY.get();
         long hologramFrequency = SettingKey.HOLOGRAM_UPDATE_FREQUENCY.get();
@@ -110,7 +126,10 @@ public class PlayerCacheManager extends Manager implements Listener, AutoCloseab
     }
 
     @Override
-    public void disable() {
+    public synchronized void disable() {
+        this.trackingEnabled = false;
+        HandlerList.unregisterAll(this);
+
         for (ScheduledTask task : this.updateTasks.values())
             this.cancelQuietly(task);
 
@@ -156,13 +175,27 @@ public class PlayerCacheManager extends Manager implements Listener, AutoCloseab
     @EventHandler
     public void onPlayerQuit(PlayerQuitEvent event) {
         UUID playerId = event.getPlayer().getUniqueId();
-        this.snapshots.remove(playerId);
+        PlayerSnapshot snapshot = this.snapshots.remove(playerId);
+        if (snapshot != null) {
+            snapshot.valid = false;
+            snapshot.player = null;
+        }
+
         ScheduledTask task = this.updateTasks.remove(playerId);
         this.cancelQuietly(task);
     }
 
     private void startTracking(Player player) {
-        if (!FoliaCompat.isFolia() || !player.isOnline())
+        if (!FoliaCompat.isFolia() || !this.trackingEnabled)
+            return;
+
+        // onEnable/reload may be invoked by PlugMan from the global thread while Folia regions are
+        // already ticking. Do not read even the player's online state until we reach its owner region.
+        ThreadUtils.runOnPrimary(player, () -> this.startTrackingOnRegion(player));
+    }
+
+    private synchronized void startTrackingOnRegion(Player player) {
+        if (!this.trackingEnabled || !FoliaCompat.canUseEntity(player) || !player.isOnline())
             return;
 
         UUID playerId = player.getUniqueId();
@@ -173,7 +206,12 @@ public class PlayerCacheManager extends Manager implements Listener, AutoCloseab
         PlayerSnapshot snapshot = this.snapshots.computeIfAbsent(playerId, PlayerSnapshot::new);
         this.updateSnapshot(player, snapshot); // Prime immediately so the first pass has data
 
-        ScheduledTask task = this.rosePlugin.getScheduler().runTaskTimerAtEntity(player, () -> this.updateSnapshot(player, snapshot), 1L, this.updateFrequency);
+        ScheduledTask task = ThreadUtils.runTaskTimerAtEntity(player, () -> this.updateSnapshot(player, snapshot), 1L, this.updateFrequency);
+        if (!this.trackingEnabled || this.snapshots.get(playerId) != snapshot) {
+            this.cancelQuietly(task);
+            return;
+        }
+
         this.updateTasks.put(playerId, task);
     }
 
@@ -181,11 +219,16 @@ public class PlayerCacheManager extends Manager implements Listener, AutoCloseab
      * Must only be called from the region that owns the player
      */
     private void updateSnapshot(Player player, PlayerSnapshot snapshot) {
+        if (!this.trackingEnabled || this.snapshots.get(snapshot.getPlayerId()) != snapshot)
+            return;
+
         if (!player.isOnline()) {
             snapshot.valid = false;
+            snapshot.player = null;
             return;
         }
 
+        snapshot.player = player;
         Location location = player.getLocation();
         snapshot.worldName = location.getWorld() != null ? location.getWorld().getName() : null;
         snapshot.x = location.getX();

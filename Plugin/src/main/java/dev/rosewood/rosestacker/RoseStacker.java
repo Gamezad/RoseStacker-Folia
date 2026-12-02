@@ -4,6 +4,7 @@ import dev.rosewood.rosegarden.RosePlugin;
 import dev.rosewood.rosegarden.config.SettingHolder;
 import dev.rosewood.rosegarden.manager.Manager;
 import dev.rosewood.rosegarden.utils.NMSUtil;
+import dev.rosewood.rosestacker.api.RoseStackerAPI;
 import dev.rosewood.rosestacker.config.SettingKey;
 import dev.rosewood.rosestacker.hook.RoseStackerPlaceholderExpansion;
 import dev.rosewood.rosestacker.hook.ShopGuiPlusHook;
@@ -35,17 +36,22 @@ import dev.rosewood.rosestacker.utils.StackerUtils;
 import dev.rosewood.rosestacker.utils.ThreadUtils;
 import java.util.List;
 import org.bukkit.Bukkit;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.HandlerList;
+import org.bukkit.event.Listener;
+import org.bukkit.event.server.PluginDisableEvent;
 import org.bukkit.plugin.PluginManager;
 
 /**
  * @author Esophose
  */
-public class RoseStacker extends RosePlugin {
+public class RoseStacker extends RosePlugin implements Listener {
 
     /**
      * The running instance of RoseStacker on the server
      */
     private static RoseStacker instance;
+    private RoseStackerPlaceholderExpansion placeholderExpansion;
 
     public static RoseStacker getInstance() {
         return instance;
@@ -55,6 +61,13 @@ public class RoseStacker extends RosePlugin {
         super(82729, 5517, null, LocaleManager.class, CommandManager.class);
 
         instance = this;
+    }
+
+    @Override
+    public void onEnable() {
+        // PlugMan may re-enable the same JavaPlugin object without reconstructing it.
+        instance = this;
+        super.onEnable();
     }
 
     @Override
@@ -74,6 +87,7 @@ public class RoseStacker extends RosePlugin {
     public void enable() {
         // Register listeners
         PluginManager pluginManager = Bukkit.getPluginManager();
+        pluginManager.registerEvents(this, this);
         pluginManager.registerEvents(new BlockListener(this), this);
         pluginManager.registerEvents(new WorldListener(this), this);
         EntityListener entityListener = new EntityListener(this);
@@ -100,8 +114,14 @@ public class RoseStacker extends RosePlugin {
         }
 
         // Try to hook with PlaceholderAPI
-        if (Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI"))
-            new RoseStackerPlaceholderExpansion(this).register();
+        if (Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) {
+            RoseStackerPlaceholderExpansion expansion = new RoseStackerPlaceholderExpansion(this);
+            if (expansion.register()) {
+                this.placeholderExpansion = expansion;
+            } else {
+                this.getLogger().warning("Could not register the PlaceholderAPI expansion");
+            }
+        }
 
         // Try to hook with ShopGuiPlus and skyblock plugins
         ThreadUtils.runSync(() -> {
@@ -140,9 +160,70 @@ public class RoseStacker extends RosePlugin {
         StackerUtils.clearCache();
     }
 
+    @EventHandler
+    public void onPluginDisable(PluginDisableEvent event) {
+        if (event.getPlugin() != this)
+            return;
+
+        // Stop callbacks while Bukkit/Paper still considers the plugin enabled. Folia region tasks
+        // can still be scheduled below to persist each region's world data safely.
+        this.getScheduler().cancelAllTasks();
+        ThreadUtils.cancelRegionTasks();
+        HandlerList.unregisterAll((org.bukkit.plugin.Plugin) this);
+
+        StackManager stackManager = this.getManager(StackManager.class);
+        if (stackManager != null)
+            stackManager.prepareForPluginDisable();
+    }
+
     @Override
     public void disable() {
         this.getScheduler().cancelAllTasks();
+        ThreadUtils.cancelRegionTasks();
+
+        if (this.placeholderExpansion != null) {
+            try {
+                this.placeholderExpansion.unregister();
+            } catch (Throwable e) {
+                this.getLogger().warning("Could not unregister the PlaceholderAPI expansion: " + e.getMessage());
+            } finally {
+                this.placeholderExpansion = null;
+            }
+        }
+
+        PluginManager pluginManager = Bukkit.getPluginManager();
+        if (pluginManager.getPlugin("ShopGUIPlus") != null) {
+            try {
+                ShopGuiPlusHook.teardown(this);
+            } catch (Throwable e) {
+                this.getLogger().warning("Could not unregister the ShopGUI+ spawner provider: " + e.getMessage());
+            }
+        }
+
+        if (pluginManager.getPlugin("WildChests") != null) {
+            try {
+                WildChestsStackerProvider.unregister(this.getLogger());
+            } catch (Throwable e) {
+                this.getLogger().warning("Could not unregister the WildChests stacker provider: " + e.getMessage());
+            }
+        }
+
+        // Remove plugin listeners explicitly as well as relying on PluginManager.disablePlugin. This
+        // keeps re-enable/unload paths clean for plugin managers that call lifecycle methods directly.
+        HandlerList.unregisterAll((org.bukkit.plugin.Plugin) this);
+    }
+
+    @Override
+    public void onDisable() {
+        try {
+            super.onDisable();
+        } finally {
+            ThreadUtils.cancelRegionTasks();
+            RoseStackerAPI.reset();
+            WorldGuardHook.reset();
+            if (instance == this)
+                instance = null;
+        }
     }
 
     @Override
