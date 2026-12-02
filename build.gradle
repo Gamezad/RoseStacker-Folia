@@ -43,13 +43,19 @@ allprojects {
         maven { url = 'https://repo.userderezzed.dev/releases' }
         maven { url = 'https://jitpack.io' }
 
-        maven {
-            url = 'https://repo.rosewooddev.io/repository/maven-public'
-            credentials {
-                username project.mavenUser
-                password project.mavenPassword
-                authentication {
-                    basic(BasicAuthentication)
+        // This authenticated repository is only needed by maintainers with publish/repository credentials.
+        // Keep it out of ordinary local builds, where mavenUser and mavenPassword are intentionally unset.
+        def mavenUser = project.findProperty('mavenUser')
+        def mavenPassword = project.findProperty('mavenPassword')
+        if (mavenUser && mavenPassword) {
+            maven {
+                url = 'https://repo.rosewooddev.io/repository/maven-public'
+                credentials {
+                    username mavenUser
+                    password mavenPassword
+                    authentication {
+                        basic(BasicAuthentication)
+                    }
                 }
             }
         }
