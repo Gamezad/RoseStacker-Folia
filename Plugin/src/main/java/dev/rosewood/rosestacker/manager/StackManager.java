@@ -22,7 +22,10 @@ import dev.rosewood.rosestacker.stack.settings.EntityStackSettings;
 import dev.rosewood.rosestacker.stack.settings.MultikillBound;
 import dev.rosewood.rosestacker.stack.settings.SpawnerStackSettings;
 import dev.rosewood.rosestacker.utils.DataUtils;
+import dev.rosewood.rosestacker.utils.FoliaCompat;
+import dev.rosewood.rosestacker.utils.ThreadUtils;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -30,8 +33,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 import javax.annotation.Nullable;
@@ -59,6 +65,7 @@ public class StackManager extends Manager implements StackingLogic {
     private final Cache<String, Boolean> disabledWorldsCache;
 
     private ScheduledTask autosaveTask;
+    private boolean dataSavedBeforePluginDisable;
 
     private boolean isEntityStackingTemporarilyDisabled;
     private boolean isEntityUnstackingTemporarilyDisabled;
@@ -117,8 +124,14 @@ public class StackManager extends Manager implements StackingLogic {
             this.autosaveTask = null;
         }
 
-        // Save anything that's loaded
-        this.saveAllData(true);
+        // PluginDisableEvent normally persists Folia data while region schedulers can still accept tasks.
+        // Keep this fallback for direct onDisable calls and ordinary manager reloads.
+        if (!this.dataSavedBeforePluginDisable) {
+            ThreadUtils.cancelRegionTasks();
+            this.stackingThreads.values().forEach(StackingThread::cancelTasks);
+            this.saveDataBeforeClosing(new ArrayList<>(this.stackingThreads.values()));
+        }
+        this.dataSavedBeforePluginDisable = false;
 
         // Close and clear StackingThreads
         this.stackingThreads.values().forEach(StackingThread::close);
@@ -127,6 +140,51 @@ public class StackManager extends Manager implements StackingLogic {
         this.disabledWorldPatterns.clear();
         this.enabledWorldPatterns.clear();
         this.disabledWorldsCache.invalidateAll();
+    }
+
+    /**
+     * Persists current stack metadata before Bukkit marks this plugin disabled. This is called from
+     * PluginDisableEvent so Folia's region schedulers can still accept the region-local save tasks.
+     */
+    public void prepareForPluginDisable() {
+        if (this.dataSavedBeforePluginDisable)
+            return;
+
+        this.dataSavedBeforePluginDisable = true;
+        ThreadUtils.cancelRegionTasks();
+        this.stackingThreads.values().forEach(StackingThread::cancelTasks);
+        this.saveDataBeforeClosing(new ArrayList<>(this.stackingThreads.values()));
+    }
+
+    private void saveDataBeforeClosing(Collection<StackingThread> stackingThreads) {
+        if (!FoliaCompat.isFolia() || !FoliaCompat.isRegionsTicking()) {
+            stackingThreads.forEach(stackingThread -> stackingThread.saveAllData(true));
+            return;
+        }
+
+        CompletableFuture<?>[] saveTasks = stackingThreads.stream()
+                .map(StackingThread::saveAllDataOnOwningRegions)
+                .toArray(CompletableFuture[]::new);
+        if (saveTasks.length == 0)
+            return;
+
+        try {
+            CompletableFuture.allOf(saveTasks).get(10, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            this.cancelSaveTasks(saveTasks);
+            Thread.currentThread().interrupt();
+            this.rosePlugin.getLogger().warning("Interrupted while saving Folia stack data during unload; some stacks may not be saved");
+        } catch (TimeoutException e) {
+            this.cancelSaveTasks(saveTasks);
+            this.rosePlugin.getLogger().warning("Timed out while saving Folia stack data during unload; some stacks may not be saved");
+        } catch (Exception e) {
+            this.rosePlugin.getLogger().warning("Could not fully save Folia stack data during unload; some stacks may not be saved: " + e.getMessage());
+        }
+    }
+
+    private void cancelSaveTasks(CompletableFuture<?>[] saveTasks) {
+        for (CompletableFuture<?> saveTask : saveTasks)
+            saveTask.cancel(true);
     }
 
     @Override
@@ -513,6 +571,8 @@ public class StackManager extends Manager implements StackingLogic {
         UUID worldUUID = world.getUID();
         StackingThread stackingThread = this.stackingThreads.get(worldUUID);
         if (stackingThread != null) {
+            stackingThread.cancelTasks();
+            this.saveDataBeforeClosing(List.of(stackingThread));
             stackingThread.close();
             this.stackingThreads.remove(worldUUID);
         }

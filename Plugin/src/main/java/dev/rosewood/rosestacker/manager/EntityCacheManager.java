@@ -173,7 +173,7 @@ public class EntityCacheManager extends Manager {
      * @param entity The entity to cache
      */
     public void preCacheEntity(Entity entity) {
-        if (!FoliaCompat.canUseEntity(entity)) // Off-region calls are ignored; the chunk refresh will pick the entity up
+        if (!FoliaCompat.canUseEntity(entity) || entity.getType() == VersionUtils.ITEM) // Item stacks use the stack manager's spatial index instead
             return;
 
         Location location = entity.getLocation();
@@ -202,7 +202,7 @@ public class EntityCacheManager extends Manager {
         if (DIRECT_GETTERS) {
             for (Entity entity : entities) {
                 EntityType type = entity.getType();
-                if (type != VersionUtils.ITEM && (!type.isAlive() || type == EntityType.PLAYER || type == EntityType.ARMOR_STAND))
+                if (type == VersionUtils.ITEM || !type.isAlive() || type == EntityType.PLAYER || type == EntityType.ARMOR_STAND)
                     continue;
 
                 ChunkLocation chunkLocation = new ChunkLocation(worldName, (int) entity.getX() >> 4, (int) entity.getY() >> 4, (int) entity.getZ() >> 4);
@@ -213,7 +213,7 @@ public class EntityCacheManager extends Manager {
             Location location = new Location(world, 0, 0, 0);
             for (Entity entity : entities) {
                 EntityType type = entity.getType();
-                if (type != VersionUtils.ITEM && (!type.isAlive() || type == EntityType.PLAYER || type == EntityType.ARMOR_STAND))
+                if (type == VersionUtils.ITEM || !type.isAlive() || type == EntityType.PLAYER || type == EntityType.ARMOR_STAND)
                     continue;
 
                 entity.getLocation(location);
@@ -239,7 +239,7 @@ public class EntityCacheManager extends Manager {
         if (DIRECT_GETTERS) {
             for (Entity entity : worldEntities) {
                 EntityType type = entity.getType();
-                if (type != VersionUtils.ITEM && (!type.isAlive() || type == EntityType.PLAYER || type == EntityType.ARMOR_STAND))
+                if (type == VersionUtils.ITEM || !type.isAlive() || type == EntityType.PLAYER || type == EntityType.ARMOR_STAND)
                     continue;
 
                 ChunkLocation chunkLocation = new ChunkLocation(world.getName(), (int) entity.getX() >> 4, (int) entity.getY() >> 4, (int) entity.getZ() >> 4);
@@ -250,7 +250,7 @@ public class EntityCacheManager extends Manager {
             Location location = new Location(world, 0, 0, 0);
             for (Entity entity : worldEntities) {
                 EntityType type = entity.getType();
-                if (type != VersionUtils.ITEM && (!type.isAlive() || type == EntityType.PLAYER || type == EntityType.ARMOR_STAND))
+                if (type == VersionUtils.ITEM || !type.isAlive() || type == EntityType.PLAYER || type == EntityType.ARMOR_STAND)
                     continue;
 
                 entity.getLocation(location); // re-use location object to dump positions so we aren't constantly remaking Location objects

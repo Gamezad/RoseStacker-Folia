@@ -49,7 +49,6 @@ public class StackSettingManager extends Manager {
     private final Map<Material, ItemStackSettings> itemSettings;
     private final Map<SpawnerType, SpawnerStackSettings> spawnerSettings;
 
-    private static boolean registeredPermissions = false;
 
     public StackSettingManager(RosePlugin rosePlugin) {
         super(rosePlugin);
@@ -199,41 +198,43 @@ public class StackSettingManager extends Manager {
         if (saveSpawnerSettingsFile.get())
             spawnerSettingsConfiguration.save(spawnerSettingsFile, true);
 
-        // Register dynamic permissions on first load
-        if (!registeredPermissions) {
-            PluginManager pluginManager = Bukkit.getPluginManager();
+        // Dynamic permissions are global Bukkit registrations and can survive PlugMan unloads. Register
+        // only missing nodes so a new plugin classloader can safely enable after one of those unloads.
+        PluginManager pluginManager = Bukkit.getPluginManager();
 
-            List<Permission> silktouch = new ArrayList<>();
-            List<Permission> nosilk = new ArrayList<>();
-            List<Permission> spawnerplace = new ArrayList<>();
-            List<Permission> spawnerconvert = new ArrayList<>();
+        List<Permission> silktouch = new ArrayList<>();
+        List<Permission> nosilk = new ArrayList<>();
+        List<Permission> spawnerplace = new ArrayList<>();
+        List<Permission> spawnerconvert = new ArrayList<>();
 
-            for (EntityType entityType : this.entitySettings.keySet()) {
-                String type = entityType.getKey().getKey();
-                silktouch.add(new Permission("rosestacker.silktouch." + type));
-                nosilk.add(new Permission("rosestacker.nosilk." + type));
-                spawnerplace.add(new Permission("rosestacker.spawnerplace." + type));
-                spawnerconvert.add(new Permission("rosestacker.spawnerconvert." + type));
-            }
-
-            // Register silktouch permissions
-            silktouch.forEach(pluginManager::addPermission);
-            pluginManager.addPermission(new Permission("rosestacker.silktouch.*", silktouch.stream().collect(Collectors.toMap(Permission::getName, x -> true))));
-
-            // Register nosilk permissions
-            nosilk.forEach(pluginManager::addPermission);
-            pluginManager.addPermission(new Permission("rosestacker.nosilk.*", nosilk.stream().collect(Collectors.toMap(Permission::getName, x -> true))));
-
-            // Register spawnerplace permissions
-            spawnerplace.forEach(pluginManager::addPermission);
-            pluginManager.addPermission(new Permission("rosestacker.spawnerplace.*", spawnerplace.stream().collect(Collectors.toMap(Permission::getName, x -> true))));
-
-            // Register spawnerconvert permissions
-            spawnerconvert.forEach(pluginManager::addPermission);
-            pluginManager.addPermission(new Permission("rosestacker.spawnerconvert.*", spawnerconvert.stream().collect(Collectors.toMap(Permission::getName, x -> true))));
-
-            registeredPermissions = true;
+        for (EntityType entityType : this.entitySettings.keySet()) {
+            String type = entityType.getKey().getKey();
+            silktouch.add(new Permission("rosestacker.silktouch." + type));
+            nosilk.add(new Permission("rosestacker.nosilk." + type));
+            spawnerplace.add(new Permission("rosestacker.spawnerplace." + type));
+            spawnerconvert.add(new Permission("rosestacker.spawnerconvert." + type));
         }
+
+        // Register silktouch permissions
+        silktouch.forEach(permission -> this.registerPermissionIfMissing(pluginManager, permission));
+        this.registerPermissionIfMissing(pluginManager, new Permission("rosestacker.silktouch.*", silktouch.stream().collect(Collectors.toMap(Permission::getName, x -> true))));
+
+        // Register nosilk permissions
+        nosilk.forEach(permission -> this.registerPermissionIfMissing(pluginManager, permission));
+        this.registerPermissionIfMissing(pluginManager, new Permission("rosestacker.nosilk.*", nosilk.stream().collect(Collectors.toMap(Permission::getName, x -> true))));
+
+        // Register spawnerplace permissions
+        spawnerplace.forEach(permission -> this.registerPermissionIfMissing(pluginManager, permission));
+        this.registerPermissionIfMissing(pluginManager, new Permission("rosestacker.spawnerplace.*", spawnerplace.stream().collect(Collectors.toMap(Permission::getName, x -> true))));
+
+        // Register spawnerconvert permissions
+        spawnerconvert.forEach(permission -> this.registerPermissionIfMissing(pluginManager, permission));
+        this.registerPermissionIfMissing(pluginManager, new Permission("rosestacker.spawnerconvert.*", spawnerconvert.stream().collect(Collectors.toMap(Permission::getName, x -> true))));
+    }
+
+    private void registerPermissionIfMissing(PluginManager pluginManager, Permission permission) {
+        if (pluginManager.getPermission(permission.getName()) == null)
+            pluginManager.addPermission(permission);
     }
 
     @Override

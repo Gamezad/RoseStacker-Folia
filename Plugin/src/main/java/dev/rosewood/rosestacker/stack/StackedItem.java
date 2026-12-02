@@ -11,6 +11,7 @@ import dev.rosewood.rosestacker.stack.settings.ItemStackSettings;
 import dev.rosewood.rosestacker.utils.FoliaCompat;
 import dev.rosewood.rosestacker.utils.StackerUtils;
 import dev.rosewood.rosestacker.utils.ThreadUtils;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Location;
@@ -27,10 +28,13 @@ public class StackedItem extends Stack<ItemStackSettings> implements Comparable<
     private static final char MAGIC_POUND     = '\uFDD2';
 
     private int size;
-    private Item item;
+    private volatile Item item;
 
     private ItemStackSettings stackSettings;
-    private double x, y, z;
+    private volatile String worldName;
+    private volatile double x = Double.NaN, y = Double.NaN, z = Double.NaN;
+    private volatile boolean positionInitialized;
+    private final AtomicBoolean displayUpdatePending = new AtomicBoolean();
 
     public StackedItem(int size, Item item, boolean updateDisplay) {
         this.size = size;
@@ -38,6 +42,7 @@ public class StackedItem extends Stack<ItemStackSettings> implements Comparable<
 
         if (this.item != null) {
             this.stackSettings = RoseStacker.getInstance().getManager(StackSettingManager.class).getItemStackSettings(this.item);
+            this.updatePositionSnapshot();
 
             if (updateDisplay)
                 this.updateDisplay();
@@ -63,7 +68,10 @@ public class StackedItem extends Stack<ItemStackSettings> implements Comparable<
             return;
         }
 
+        this.displayUpdatePending.set(false);
         this.item = item;
+        this.positionInitialized = false;
+        this.updatePositionSnapshot();
         this.updateDisplay();
     }
 
@@ -171,6 +179,39 @@ public class StackedItem extends Stack<ItemStackSettings> implements Comparable<
         NMSAdapter.getHandler().setCustomNameUncapped(this.item, displayString);
     }
 
+    /**
+     * Defers a display update to the next tick and coalesces repeated updates for this stack. Large item
+     * drops can merge thousands of items into one stack in a single tick; updating its entity metadata for
+     * every merge would turn an otherwise cheap merge into a burst of redundant NMS work.
+     */
+    public void updateDisplayLater() {
+        Item item = this.item;
+        if (item == null || !this.displayUpdatePending.compareAndSet(false, true))
+            return;
+
+        ThreadUtils.runSyncDelayed(item, () -> {
+            this.displayUpdatePending.set(false);
+            if (this.item == item && this.size > 0 && FoliaCompat.canUseEntity(item) && item.isValid())
+                this.updateDisplay();
+        }, 1L);
+    }
+
+    public String getLastKnownWorldName() {
+        return this.worldName;
+    }
+
+    public double getLastKnownX() {
+        return this.x;
+    }
+
+    public double getLastKnownY() {
+        return this.y;
+    }
+
+    public double getLastKnownZ() {
+        return this.z;
+    }
+
     @Override
     public ItemStackSettings getStackSettings() {
         return this.stackSettings;
@@ -200,15 +241,39 @@ public class StackedItem extends Stack<ItemStackSettings> implements Comparable<
     }
 
     /**
-     * @return true if the entity has moved since the last time this method was called, false otherwise
+     * Captures the last known item position for cross-thread proximity checks.
+     */
+    private void updatePositionSnapshot() {
+        if (this.item == null || !FoliaCompat.canUseEntity(this.item))
+            return;
+
+        Location location = this.item.getLocation();
+        this.x = location.getX();
+        this.y = location.getY();
+        this.z = location.getZ();
+        this.worldName = location.getWorld() != null ? location.getWorld().getName() : null;
+    }
+
+    /**
+     * @return true when the item moved since the last check; the first call returns true so new stacks are indexed
      */
     public boolean hasMoved() {
+        if (this.item == null || !FoliaCompat.canUseEntity(this.item))
+            return false;
+
         Location location = this.item.getLocation();
-        boolean moved = location.getX() != this.x || location.getY() != this.y || location.getZ() != this.z;
+        String currentWorldName = location.getWorld() != null ? location.getWorld().getName() : null;
+        boolean moved = !this.positionInitialized
+                || location.getX() != this.x
+                || location.getY() != this.y
+                || location.getZ() != this.z
+                || (this.worldName == null ? currentWorldName != null : !this.worldName.equals(currentWorldName));
         if (moved) {
             this.x = location.getX();
             this.y = location.getY();
             this.z = location.getZ();
+            this.worldName = currentWorldName;
+            this.positionInitialized = true;
         }
         return moved;
     }

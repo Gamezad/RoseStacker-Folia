@@ -67,7 +67,7 @@ public class MobSpawningMethod implements SpawningMethod {
         if (NMSUtil.isFolia() && !FoliaCompat.canUseLocation(stackedSpawner.getLocation())) {
             // Folia: vanilla ticks spawners on the owning region already; anything else hops there
             Location spawnerLocation = stackedSpawner.getLocation();
-            RoseStacker.getInstance().getScheduler().runTaskAtLocation(spawnerLocation, () -> this.spawn(stackedSpawner, onlyCheckConditions));
+            ThreadUtils.runTaskAtLocation(spawnerLocation, () -> this.spawn(stackedSpawner, onlyCheckConditions));
             return;
         }
 

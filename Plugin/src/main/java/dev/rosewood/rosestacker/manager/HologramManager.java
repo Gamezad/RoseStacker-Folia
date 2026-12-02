@@ -18,6 +18,7 @@ import org.bukkit.Location;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
+import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
@@ -36,12 +37,13 @@ public class HologramManager extends Manager implements Listener {
 
         this.holograms = new ConcurrentHashMap<>();
         this.nmsHandler = NMSAdapter.getHandler();
-
-        Bukkit.getPluginManager().registerEvents(this, this.rosePlugin);
     }
 
     @Override
     public void reload() {
+        HandlerList.unregisterAll(this);
+        Bukkit.getPluginManager().registerEvents(this, this.rosePlugin);
+
         this.watcherTask = this.rosePlugin.getScheduler().runTaskTimerAsync(this::updateWatchers, 0L, SettingKey.HOLOGRAM_UPDATE_FREQUENCY.get());
         this.renderDistanceSqrd = SettingKey.BLOCK_DYNAMIC_TAG_VIEW_RANGE.get() * SettingKey.BLOCK_DYNAMIC_TAG_VIEW_RANGE.get();
         this.hideThroughWalls = SettingKey.BLOCK_DYNAMIC_TAG_VIEW_RANGE_WALL_DETECTION_ENABLED.get();
@@ -49,6 +51,8 @@ public class HologramManager extends Manager implements Listener {
 
     @Override
     public void disable() {
+        HandlerList.unregisterAll(this);
+
         if (this.watcherTask != null) {
             this.watcherTask.cancel();
             this.watcherTask = null;

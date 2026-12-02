@@ -21,6 +21,8 @@ import dev.rosewood.rosestacker.nms.v1_16_R3.storage.NBTEntityDataEntry;
 import dev.rosewood.rosestacker.nms.v1_16_R3.storage.NBTStackedEntityDataStorage;
 import dev.rosewood.rosestacker.nms.v1_16_R3.storage.SimpleStackedEntityDataStorage;
 import dev.rosewood.rosestacker.stack.StackedSpawner;
+import dev.rosewood.rosestacker.utils.FoliaCompat;
+import dev.rosewood.rosestacker.utils.ThreadUtils;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -73,6 +75,7 @@ import net.minecraft.server.v1_16_R3.TileEntityMobSpawner;
 import net.minecraft.server.v1_16_R3.Vec3D;
 import net.minecraft.server.v1_16_R3.WorldServer;
 import org.bukkit.Location;
+import org.bukkit.Bukkit;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.craftbukkit.v1_16_R3.CraftWorld;
@@ -246,28 +249,78 @@ public class NMSHandlerImpl implements NMSHandler {
 
     @Override
     public void updateEntityNameTagForPlayer(Player player, org.bukkit.entity.Entity entity, String customName, boolean customNameVisible) {
-        try {
-            List<DataWatcher.Item<?>> dataWatchers = new ArrayList<>();
-            Optional<IChatBaseComponent> nameComponent = Optional.ofNullable(CraftChatMessage.fromStringOrNull(customName));
-            dataWatchers.add(new DataWatcher.Item<>(DataWatcherRegistry.f.a(2), nameComponent));
-            dataWatchers.add(new DataWatcher.Item<>(DataWatcherRegistry.i.a(3), customNameVisible));
+        if (player == null || entity == null)
+            return;
 
-            PacketPlayOutEntityMetadata packetPlayOutEntityMetadata = new PacketPlayOutEntityMetadata(entity.getEntityId(), new DataWatcherWrapper(dataWatchers), false);
-            ((CraftPlayer) player).getHandle().playerConnection.sendPacket(packetPlayOutEntityMetadata);
-        } catch (Exception e) {
-            e.printStackTrace();
+        // Entity state (including the numeric entity id) is only safe on its owning region.
+        if (!FoliaCompat.canUseEntity(entity)) {
+            ThreadUtils.runOnPrimary(entity, () -> this.updateEntityNameTagForPlayer(player, entity, customName, customNameVisible));
+            return;
         }
+
+        if (!FoliaCompat.isFolia() && !Bukkit.isPrimaryThread()) {
+            ThreadUtils.runOnPrimary(entity, () -> this.updateEntityNameTagForPlayer(player, entity, customName, customNameVisible));
+            return;
+        }
+
+        int entityId;
+        try {
+            entityId = entity.getEntityId();
+        } catch (RuntimeException ignored) {
+            return; // Entity was retired or transferred between the ownership check and id lookup.
+        }
+        ThreadUtils.runOnPrimary(player, () -> {
+            if (!FoliaCompat.canUseEntity(player) || !player.isOnline())
+                return;
+
+            try {
+                List<DataWatcher.Item<?>> dataWatchers = new ArrayList<>();
+                Optional<IChatBaseComponent> nameComponent = Optional.ofNullable(CraftChatMessage.fromStringOrNull(customName));
+                dataWatchers.add(new DataWatcher.Item<>(DataWatcherRegistry.f.a(2), nameComponent));
+                dataWatchers.add(new DataWatcher.Item<>(DataWatcherRegistry.i.a(3), customNameVisible));
+
+                PacketPlayOutEntityMetadata packetPlayOutEntityMetadata = new PacketPlayOutEntityMetadata(entityId, new DataWatcherWrapper(dataWatchers), false);
+                ((CraftPlayer) player).getHandle().playerConnection.sendPacket(packetPlayOutEntityMetadata);
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+        });
     }
 
     @Override
     public void updateEntityNameTagVisibilityForPlayer(Player player, org.bukkit.entity.Entity entity, boolean customNameVisible) {
-        try {
-            List<DataWatcher.Item<?>> dataItems = Lists.newArrayList(new DataWatcher.Item<>(DataWatcherRegistry.i.a(3), customNameVisible));
-            PacketPlayOutEntityMetadata packetPlayOutEntityMetadata = new PacketPlayOutEntityMetadata(entity.getEntityId(), new DataWatcherWrapper(dataItems), false);
-            ((CraftPlayer) player).getHandle().playerConnection.sendPacket(packetPlayOutEntityMetadata);
-        } catch (Exception e) {
-            e.printStackTrace();
+        if (player == null || entity == null)
+            return;
+
+        // Entity state (including the numeric entity id) is only safe on its owning region.
+        if (!FoliaCompat.canUseEntity(entity)) {
+            ThreadUtils.runOnPrimary(entity, () -> this.updateEntityNameTagVisibilityForPlayer(player, entity, customNameVisible));
+            return;
         }
+
+        if (!FoliaCompat.isFolia() && !Bukkit.isPrimaryThread()) {
+            ThreadUtils.runOnPrimary(entity, () -> this.updateEntityNameTagVisibilityForPlayer(player, entity, customNameVisible));
+            return;
+        }
+
+        int entityId;
+        try {
+            entityId = entity.getEntityId();
+        } catch (RuntimeException ignored) {
+            return; // Entity was retired or transferred between the ownership check and id lookup.
+        }
+        ThreadUtils.runOnPrimary(player, () -> {
+            if (!FoliaCompat.canUseEntity(player) || !player.isOnline())
+                return;
+
+            try {
+                List<DataWatcher.Item<?>> dataItems = Lists.newArrayList(new DataWatcher.Item<>(DataWatcherRegistry.i.a(3), customNameVisible));
+                PacketPlayOutEntityMetadata packetPlayOutEntityMetadata = new PacketPlayOutEntityMetadata(entityId, new DataWatcherWrapper(dataItems), false);
+                ((CraftPlayer) player).getHandle().playerConnection.sendPacket(packetPlayOutEntityMetadata);
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+        });
     }
 
     @Override
