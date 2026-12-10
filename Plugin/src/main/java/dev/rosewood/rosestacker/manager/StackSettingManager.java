@@ -49,7 +49,6 @@ public class StackSettingManager extends Manager {
     private final Map<Material, ItemStackSettings> itemSettings;
     private final Map<SpawnerType, SpawnerStackSettings> spawnerSettings;
 
-
     public StackSettingManager(RosePlugin rosePlugin) {
         super(rosePlugin);
 
@@ -61,19 +60,17 @@ public class StackSettingManager extends Manager {
 
     @Override
     public void reload() {
-        // Settings files
+
         File blockSettingsFile = this.getBlockSettingsFile();
         File entitySettingsFile = this.getEntitySettingsFile();
         File itemSettingsFile = this.getItemSettingsFile();
         File spawnerSettingsFile = this.getSpawnerSettingsFile();
 
-        // Flags for if we should save the files
         AtomicBoolean saveBlockSettingsFile = new AtomicBoolean(false);
         AtomicBoolean saveEntitySettingsFile = new AtomicBoolean(false);
         AtomicBoolean saveItemSettingsFile = new AtomicBoolean(false);
         AtomicBoolean saveSpawnerSettingsFile = new AtomicBoolean(false);
 
-        // Load block settings
         CommentedFileConfiguration blockSettingsConfiguration = CommentedFileConfiguration.loadConfiguration(blockSettingsFile);
         StackerUtils.getPossibleStackableBlockMaterials().forEach(x -> {
             BlockStackSettings blockStackSettings = new BlockStackSettings(blockSettingsConfiguration, x);
@@ -82,7 +79,6 @@ public class StackSettingManager extends Manager {
                 saveBlockSettingsFile.set(true);
         });
 
-        // Load entity settings and data from entity_data.json
         CommentedFileConfiguration entitySettingsConfiguration = CommentedFileConfiguration.loadConfiguration(entitySettingsFile);
         try (InputStream entityDataStream = this.getClass().getResourceAsStream("/entity_data.json");
              Reader entityDataReader = new InputStreamReader(entityDataStream)) {
@@ -123,8 +119,7 @@ public class StackSettingManager extends Manager {
                 this.rosePlugin.getLogger().info("Ignored loading stack settings for unknown entities: " + invalidKeys);
 
             if (SettingKey.ENTITY_DISABLE_ALL_MOB_AI.get()) {
-                // A per-entity 'disable-all-mob-ai: false' in entity_settings.yml overrides the global setting
-                // and silently leaves those mobs with their AI, which looks like the global setting not working
+
                 List<String> overridden = this.entitySettings.entrySet().stream()
                         .filter(x -> !x.getValue().isMobAIDisabled())
                         .map(x -> x.getKey().name())
@@ -143,7 +138,6 @@ public class StackSettingManager extends Manager {
             e.printStackTrace();
         }
 
-        // Load item settings
         CommentedFileConfiguration itemSettingsConfiguration = CommentedFileConfiguration.loadConfiguration(itemSettingsFile);
         Stream.of(Material.values()).sorted(Comparator.comparing(Enum::name)).forEach(x -> {
             ItemStackSettings itemStackSettings = new ItemStackSettings(itemSettingsConfiguration, x);
@@ -152,7 +146,6 @@ public class StackSettingManager extends Manager {
                 saveItemSettingsFile.set(true);
         });
 
-        // Load spawner settings
         boolean addSpawnerHeaderComments = !spawnerSettingsFile.exists();
         CommentedFileConfiguration spawnerSettingsConfiguration = CommentedFileConfiguration.loadConfiguration(spawnerSettingsFile);
         if (addSpawnerHeaderComments) {
@@ -188,7 +181,6 @@ public class StackSettingManager extends Manager {
                 saveSpawnerSettingsFile.set(true);
         });
 
-        // Save files if changes were made
         if (saveBlockSettingsFile.get())
             blockSettingsConfiguration.save(blockSettingsFile, true);
         if (saveEntitySettingsFile.get())
@@ -198,8 +190,6 @@ public class StackSettingManager extends Manager {
         if (saveSpawnerSettingsFile.get())
             spawnerSettingsConfiguration.save(spawnerSettingsFile, true);
 
-        // Dynamic permissions are global Bukkit registrations and can survive PlugMan unloads. Register
-        // only missing nodes so a new plugin classloader can safely enable after one of those unloads.
         PluginManager pluginManager = Bukkit.getPluginManager();
 
         List<Permission> silktouch = new ArrayList<>();
@@ -215,19 +205,15 @@ public class StackSettingManager extends Manager {
             spawnerconvert.add(new Permission("rosestacker.spawnerconvert." + type));
         }
 
-        // Register silktouch permissions
         silktouch.forEach(permission -> this.registerPermissionIfMissing(pluginManager, permission));
         this.registerPermissionIfMissing(pluginManager, new Permission("rosestacker.silktouch.*", silktouch.stream().collect(Collectors.toMap(Permission::getName, x -> true))));
 
-        // Register nosilk permissions
         nosilk.forEach(permission -> this.registerPermissionIfMissing(pluginManager, permission));
         this.registerPermissionIfMissing(pluginManager, new Permission("rosestacker.nosilk.*", nosilk.stream().collect(Collectors.toMap(Permission::getName, x -> true))));
 
-        // Register spawnerplace permissions
         spawnerplace.forEach(permission -> this.registerPermissionIfMissing(pluginManager, permission));
         this.registerPermissionIfMissing(pluginManager, new Permission("rosestacker.spawnerplace.*", spawnerplace.stream().collect(Collectors.toMap(Permission::getName, x -> true))));
 
-        // Register spawnerconvert permissions
         spawnerconvert.forEach(permission -> this.registerPermissionIfMissing(pluginManager, permission));
         this.registerPermissionIfMissing(pluginManager, new Permission("rosestacker.spawnerconvert.*", spawnerconvert.stream().collect(Collectors.toMap(Permission::getName, x -> true))));
     }
@@ -261,52 +247,22 @@ public class StackSettingManager extends Manager {
         return new File(this.rosePlugin.getDataFolder(), "spawner_settings.yml");
     }
 
-    /**
-     * Gets the BlockStackSettings for a block type
-     *
-     * @param material The block material to get the settings of
-     * @return The BlockStackSettings for the block type, or null if the block type is not stackable
-     */
     public BlockStackSettings getBlockStackSettings(Material material) {
         return this.blockSettings.get(material);
     }
 
-    /**
-     * Gets the BlockStackSettings for a block
-     *
-     * @param block The block to get the settings of
-     * @return The BlockStackSettings for the block, or null if the block type is not stackable
-     */
     public BlockStackSettings getBlockStackSettings(Block block) {
         return this.getBlockStackSettings(block.getType());
     }
 
-    /**
-     * Gets the EntityStackSettings for an entity type
-     *
-     * @param entityType The entity type to get the settings of
-     * @return The EntityStackSettings for the entity type
-     */
     public EntityStackSettings getEntityStackSettings(EntityType entityType) {
         return this.entitySettings.get(entityType);
     }
 
-    /**
-     * Gets the EntityStackSettings for an entity
-     *
-     * @param entity The entity to get the settings of
-     * @return The EntityStackSettings for the entity
-     */
     public EntityStackSettings getEntityStackSettings(LivingEntity entity) {
         return this.getEntityStackSettings(entity.getType());
     }
 
-    /**
-     * Gets the EntityStackSettings for a spawn egg material
-     *
-     * @param material The spawn egg material to get the settings of
-     * @return The EntityStackSettings for the spawn egg material, or null if the material is not a spawn egg
-     */
     public EntityStackSettings getEntityStackSettings(Material material) {
         if (!ItemUtils.isSpawnEgg(material))
             return null;
@@ -318,52 +274,22 @@ public class StackSettingManager extends Manager {
         return null;
     }
 
-    /**
-     * Gets the ItemStackSettings for an item type
-     *
-     * @param material The item type to get the settings of
-     * @return The ItemStackSettings for the item type
-     */
     public ItemStackSettings getItemStackSettings(Material material) {
         return this.itemSettings.get(material);
     }
 
-    /**
-     * Gets the ItemStackSettings for an item
-     *
-     * @param item The item to get the settings of
-     * @return The ItemStackSettings for the item
-     */
     public ItemStackSettings getItemStackSettings(Item item) {
         return this.getItemStackSettings(item.getItemStack().getType());
     }
 
-    /**
-     * Gets the SpawnerStackSettings for a spawner entity type
-     *
-     * @param spawnerType The spawner type to get the settings of
-     * @return The SpawnerStackSettings for the spawner entity type
-     */
     public SpawnerStackSettings getSpawnerStackSettings(SpawnerType spawnerType) {
         return this.spawnerSettings.get(spawnerType);
     }
 
-    /**
-     * Gets the SpawnerStackSettings for a spawner entity type
-     *
-     * @param entityType The spawner entity type to get the settings of
-     * @return The SpawnerStackSettings for the spawner entity type
-     */
     public SpawnerStackSettings getSpawnerStackSettings(EntityType entityType) {
         return this.getSpawnerStackSettings(SpawnerType.of(entityType));
     }
 
-    /**
-     * Gets the SpawnerStackSettings for a spawner
-     *
-     * @param creatureSpawner The spawner to get the settings of
-     * @return The SpawnerStackSettings for the spawner
-     */
     public SpawnerStackSettings getSpawnerStackSettings(CreatureSpawner creatureSpawner) {
         return this.getSpawnerStackSettings(CompatibilityAdapter.getCreatureSpawnerHandler().getSpawnedType(creatureSpawner));
     }

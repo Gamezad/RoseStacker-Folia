@@ -20,18 +20,11 @@ public final class ShopGuiPlusHook {
 
     }
 
-    /**
-     * Registers the spawner provider with ShopGuiPlus
-     *
-     * @param rosePlugin The plugin instance
-     */
     public static synchronized void setupSpawners(RosePlugin rosePlugin) {
         Object spawnerManager = getSpawnerManager();
         if (spawnerManager == null)
             return;
 
-        // ShopGUI+ exposes registration but no matching unregister method. Remove a provider left by
-        // an earlier PlugMan classloader before trying to register this instance.
         removeProviders(spawnerManager, null);
 
         if (!rosePlugin.getManager(StackManager.class).isSpawnerStackingEnabled())
@@ -46,11 +39,6 @@ public final class ShopGuiPlusHook {
         }
     }
 
-    /**
-     * Removes the provider reference from ShopGUI+ before RoseStacker's classloader is unloaded.
-     *
-     * @param rosePlugin The plugin instance, used for logging cleanup failures
-     */
     public static synchronized void teardown(RosePlugin rosePlugin) {
         RoseStackerSpawnerProvider provider = registeredProvider;
         if (provider == null)
@@ -97,7 +85,7 @@ public final class ShopGuiPlusHook {
                         }
                     }
                 } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-                    // ShopGUI+ does not expose provider removal publicly; try any other provider registry fields.
+
                 }
             }
         }

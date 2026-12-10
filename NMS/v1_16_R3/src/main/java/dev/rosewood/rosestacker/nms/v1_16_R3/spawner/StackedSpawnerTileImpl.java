@@ -33,6 +33,9 @@ public class StackedSpawnerTileImpl extends MobSpawnerAbstract implements Stacke
     private boolean playersNearby;
     private int playersTimeSinceLastCheck;
     private boolean checkedInitialConditions;
+    private SpawnerType cachedSpawnerType;
+    private Object cachedSpawnerPotentials;
+    private Object cachedSpawnerSpawnData;
 
     public StackedSpawnerTileImpl(MobSpawnerAbstract old, TileEntityMobSpawner blockEntity, StackedSpawner stackedSpawner) {
         this.blockEntity = blockEntity;
@@ -48,7 +51,6 @@ public class StackedSpawnerTileImpl extends MobSpawnerAbstract implements Stacke
         if (level == null)
             return;
 
-        // Only tick the spawner if a player is nearby
         this.playersTimeSinceLastCheck = (this.playersTimeSinceLastCheck + 1) % SettingKey.SPAWNER_PLAYER_CHECK_FREQUENCY.get();
         if (this.playersTimeSinceLastCheck == 0)
             this.playersNearby = this.isNearPlayer(level, this.blockPos);
@@ -63,7 +65,6 @@ public class StackedSpawnerTileImpl extends MobSpawnerAbstract implements Stacke
 
         SpawnerStackSettings stackSettings = this.stackedSpawner.getStackSettings();
 
-        // Handle redstone deactivation if enabled
         if (SettingKey.SPAWNER_DEACTIVATE_WHEN_POWERED.get()) {
             if (this.redstoneTimeSinceLastCheck == 0) {
                 boolean hasSignal = level.isBlockIndirectlyPowered(this.blockPos);
@@ -84,20 +85,16 @@ public class StackedSpawnerTileImpl extends MobSpawnerAbstract implements Stacke
             this.redstoneTimeSinceLastCheck = (this.redstoneTimeSinceLastCheck + 1) % SettingKey.SPAWNER_POWERED_CHECK_FREQUENCY.get();
         }
 
-        // Count down spawn timer unless we are ready to spawn
         if (this.spawnDelay > 0) {
             this.spawnDelay--;
             return;
         }
 
-        // Reset spawn delay
         this.spawnDelay = level.getRandom().nextInt(this.maxSpawnDelay - this.minSpawnDelay + 1) + this.minSpawnDelay;
         this.updateTile();
 
-        // Execute spawning method
         this.trySpawns(false);
 
-        // Randomize spawn potentials
         if (!this.mobs.isEmpty())
             this.setSpawnData(WeightedRandom.a(this.a().random, this.mobs));
     }
@@ -113,7 +110,7 @@ public class StackedSpawnerTileImpl extends MobSpawnerAbstract implements Stacke
                 }
             }
         } catch (Exception e) {
-            e.printStackTrace();
+            dev.rosewood.rosestacker.RoseStacker.getInstance().getLogger().log(java.util.logging.Level.WARNING, "An error occurred in the RoseStacker NMS handler", e);
         }
     }
 
@@ -172,6 +169,19 @@ public class StackedSpawnerTileImpl extends MobSpawnerAbstract implements Stacke
 
     @Override
     public SpawnerType getSpawnerType() {
+        Object potentialsProbe = this.mobs;
+        Object spawnDataProbe = this.spawnData;
+        if (this.cachedSpawnerType != null && this.cachedSpawnerPotentials == potentialsProbe && this.cachedSpawnerSpawnData == spawnDataProbe)
+            return this.cachedSpawnerType;
+
+        SpawnerType spawnerType = this.computeSpawnerType();
+        this.cachedSpawnerType = spawnerType;
+        this.cachedSpawnerPotentials = potentialsProbe;
+        this.cachedSpawnerSpawnData = spawnDataProbe;
+        return spawnerType;
+    }
+
+    private SpawnerType computeSpawnerType() {
         if (this.mobs.isEmpty()) {
             if (this.spawnData == null)
                 return SpawnerType.empty();

@@ -7,9 +7,6 @@ import org.bukkit.Material;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 
-/**
- * Contains data loaded from entity_data.json
- */
 public record EntityTypeData(
         boolean swimmingMob,
         boolean flyingMob,

@@ -7,21 +7,11 @@ import java.util.ArrayList;
 import java.util.List;
 import org.bukkit.block.Block;
 
-/**
- * Represents a tag for a spawner condition
- * Tags are formatted as follows: 'tag:value,value2,value3' where the number of values is determined on a per-tag basis
- * Values may not be required by the tag at all, in which case the colon is omitted
- */
 public abstract class ConditionTag {
 
     private final String tag;
     private final boolean perSpawn;
 
-    /**
-     * @param tag The tag, including both prefix and values
-     * @param perSpawn true if this condition must be met for each spawn, false if it only has to be met for the spawner
-     * @throws IllegalArgumentException if the tag is not valid
-     */
     public ConditionTag(String tag, boolean perSpawn) {
         if (tag == null || tag.trim().isEmpty())
             throw new IllegalArgumentException("Empty or null tag");
@@ -47,37 +37,12 @@ public abstract class ConditionTag {
             throw new IllegalArgumentException(String.format("Invalid tag arguments for %s", prefix));
     }
 
-    /**
-     * Checks if the spawn block meets this tag's condition
-     *
-     * @param stackedSpawner The spawner that will be spawning the entity
-     * @param spawnBlock The block the entity will be spawned in
-     * @return true if the condition is met, otherwise false
-     */
     public abstract boolean check(StackedSpawner stackedSpawner, Block spawnBlock);
 
-    /**
-     * Parses the value portion of the tag
-     *
-     * @param values The values portion of the tag to parse
-     * @return true if the tag is valid, otherwise false
-     */
     public abstract boolean parseValues(String[] values);
 
-    /**
-     * Gets the values of this condition ready to be printed to the user
-     *
-     * @param localeManager The LocaleManager instance
-     * @return the values of this condition ready to be printed to the user
-     */
     protected abstract List<String> getInfoMessageValues(LocaleManager localeManager);
 
-    /**
-     * Gets the info message to be displayed in the spawner GUI
-     *
-     * @param localeManager The LocaleManager instance
-     * @return A list of lore lines to be displayed in the spawner GUI
-     */
     public List<String> getInfoMessage(LocaleManager localeManager) {
         List<String> messages = new ArrayList<>();
 
@@ -101,9 +66,6 @@ public abstract class ConditionTag {
         return messages;
     }
 
-    /**
-     * @return true if this condition must be met for each spawn, false if it only has to be met for the spawner
-     */
     public boolean isRequiredPerSpawn() {
         return this.perSpawn;
     }

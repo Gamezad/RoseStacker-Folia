@@ -12,27 +12,15 @@ public class PreStackedSpawnerSpawnEvent extends StackEvent<StackedSpawner> impl
     private int spawnAmount;
     private boolean cancelled;
 
-    /**
-     * @param stackedSpawner The stacked spawner that is spawning
-     * @param spawnAmount The number of spawns that will be attempted
-     */
     public PreStackedSpawnerSpawnEvent(@NotNull StackedSpawner stackedSpawner, int spawnAmount) {
         super(stackedSpawner);
         this.spawnAmount = spawnAmount;
     }
 
-    /**
-     * @return the number of spawns that will be attempted
-     */
     public int getSpawnAmount() {
         return this.spawnAmount;
     }
 
-    /**
-     * Sets the number of spawns that will be attempted
-     *
-     * @param spawnAmount the number of spawns that will be attempted
-     */
     public void setSpawnAmount(int spawnAmount) {
         this.spawnAmount = spawnAmount;
     }

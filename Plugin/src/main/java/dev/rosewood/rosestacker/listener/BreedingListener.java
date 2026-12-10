@@ -88,25 +88,22 @@ public class BreedingListener implements Listener {
 
         event.setCancelled(true);
 
-        // Take the items for breeding
         int totalChildren;
         if (player.getGameMode() != GameMode.CREATIVE) {
             int requiredFood = Math.min(stackSize, breedingItem.getAmount());
             breedingItem.setAmount(breedingItem.getAmount() - requiredFood);
             totalChildren = requiredFood / 2;
         } else {
-            // Creative mode should allow the entire stack to breed half as many babies as the max stack size of the
-            // item they are holding, without actually taking any items
+
             totalChildren = Math.min(stackSize / 2, breedingItem.getMaxStackSize() / 2);
         }
 
-        // Reset breeding timer and play the breeding effect
         animal.setAge(6000);
         animal.setBreedCause(player.getUniqueId());
         animal.playEffect(EntityEffect.LOVE_HEARTS);
 
         boolean disableAi = PersistentDataUtils.isAiDisabled(animal);
-        // Drop experience and spawn entities a few ticks later (on the animal's region on Folia)
+
         ThreadUtils.runSyncDelayed(animal, () -> {
             ItemStack breedingItemCopy = breedingItem.clone();
             breedingItemCopy.setAmount(1);
@@ -147,7 +144,6 @@ public class BreedingListener implements Listener {
 
             StackerUtils.dropExperience(animal.getLocation(), totalChildren, totalExperience, totalChildren);
 
-            // Increment statistic
             player.incrementStatistic(Statistic.ANIMALS_BRED, totalChildren);
         }, 30);
     }
@@ -193,7 +189,6 @@ public class BreedingListener implements Listener {
 
         boolean modern = NMSUtil.getVersionNumber() > 21 || (NMSUtil.getVersionNumber() == 21 && NMSUtil.getMinorVersionNumber() >= 5);
 
-        // Spigot does horrible things with cow variants in Commodore, so it's just disabled
         if (NMSUtil.isPaper() && modern && parent instanceof Cow parentCow && child instanceof Cow childCow)
             childCow.setVariant(parentCow.getVariant());
 

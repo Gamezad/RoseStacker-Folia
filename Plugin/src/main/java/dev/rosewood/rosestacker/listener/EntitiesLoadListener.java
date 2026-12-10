@@ -27,7 +27,6 @@ public class EntitiesLoadListener implements Listener {
 
         StackingThread stackingThread = stackManager.getStackingThread(event.getWorld());
 
-        // Folia: start the region-local maintenance task (entity cache refresh + orphan rescan) for this chunk
         if (stackingThread != null)
             stackingThread.onChunkLoaded(event.getChunk());
 

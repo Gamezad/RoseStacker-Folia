@@ -35,6 +35,8 @@ public class StackedItem extends Stack<ItemStackSettings> implements Comparable<
     private volatile double x = Double.NaN, y = Double.NaN, z = Double.NaN;
     private volatile boolean positionInitialized;
     private final AtomicBoolean displayUpdatePending = new AtomicBoolean();
+    private String lastDisplayString;
+    private boolean lastDisplayTags;
 
     public StackedItem(int size, Item item, boolean updateDisplay) {
         this.size = size;
@@ -63,7 +65,7 @@ public class StackedItem extends Stack<ItemStackSettings> implements Comparable<
             return;
 
         if (!FoliaCompat.canUseEntity(item)) {
-            // Folia: the new item may live in another region, re-run this on its owning region
+
             ThreadUtils.runSync(item, this::updateItem);
             return;
         }
@@ -71,6 +73,8 @@ public class StackedItem extends Stack<ItemStackSettings> implements Comparable<
         this.displayUpdatePending.set(false);
         this.item = item;
         this.positionInitialized = false;
+        this.lastDisplayString = null;
+        this.lastDisplayTags = false;
         this.updatePositionSnapshot();
         this.updateDisplay();
     }
@@ -106,7 +110,7 @@ public class StackedItem extends Stack<ItemStackSettings> implements Comparable<
             return;
 
         if (!FoliaCompat.canUseEntity(this.item)) {
-            // Folia: item state may only be touched by the owning region
+
             ThreadUtils.runSync(this.item, this::updateDisplay);
             return;
         }
@@ -131,7 +135,7 @@ public class StackedItem extends Stack<ItemStackSettings> implements Comparable<
             if (itemMeta.hasDisplayName() && SettingKey.ITEM_DISPLAY_CUSTOM_NAMES.get()) {
                 displayName = itemMeta.getDisplayName();
                 hasCustomName = true;
-            } else if (NMSUtil.getVersionNumber() >= 21 && itemMeta.hasItemName()) { // Support item_name component in 1.21+
+            } else if (NMSUtil.getVersionNumber() >= 21 && itemMeta.hasItemName()) {
                 displayName = itemMeta.getItemName();
             }
         }
@@ -175,15 +179,15 @@ public class StackedItem extends Stack<ItemStackSettings> implements Comparable<
         boolean displayTagsOnlyOverVanillaSize = !SettingKey.ITEM_DISPLAY_TAGS_ABOVE_VANILLA_STACK_SIZE.get() || this.size > itemStack.getMaxStackSize();
         boolean displayTagsCustomNameOnly = !SettingKey.ITEM_DISPLAY_CUSTOM_NAMES_ONLY.get() || hasCustomName;
         boolean displayTags = (displayTagsStackSize || displayTagsCustomNameAlways) && displayTagsOnlyOverVanillaSize && displayTagsCustomNameOnly;
-        this.item.setCustomNameVisible(displayTags);
-        NMSAdapter.getHandler().setCustomNameUncapped(this.item, displayString);
+
+        if (displayTags != this.lastDisplayTags || !displayString.equals(this.lastDisplayString)) {
+            this.item.setCustomNameVisible(displayTags);
+            NMSAdapter.getHandler().setCustomNameUncapped(this.item, displayString);
+            this.lastDisplayTags = displayTags;
+            this.lastDisplayString = displayString;
+        }
     }
 
-    /**
-     * Defers a display update to the next tick and coalesces repeated updates for this stack. Large item
-     * drops can merge thousands of items into one stack in a single tick; updating its entity metadata for
-     * every merge would turn an otherwise cheap merge into a burst of redundant NMS work.
-     */
     public void updateDisplayLater() {
         Item item = this.item;
         if (item == null || !this.displayUpdatePending.compareAndSet(false, true))
@@ -217,12 +221,6 @@ public class StackedItem extends Stack<ItemStackSettings> implements Comparable<
         return this.stackSettings;
     }
 
-    /**
-     * Gets the StackedItem that two stacks should stack into
-     *
-     * @param stack2 the second StackedItem
-     * @return a positive int if this stack should be preferred, or a negative int if the other should be preferred
-     */
     @Override
     public int compareTo(StackedItem stack2) {
         Entity entity1 = this.getItem();
@@ -240,9 +238,6 @@ public class StackedItem extends Stack<ItemStackSettings> implements Comparable<
         return this.getStackSize() > stack2.getStackSize() ? 1 : -1;
     }
 
-    /**
-     * Captures the last known item position for cross-thread proximity checks.
-     */
     private void updatePositionSnapshot() {
         if (this.item == null || !FoliaCompat.canUseEntity(this.item))
             return;
@@ -254,9 +249,6 @@ public class StackedItem extends Stack<ItemStackSettings> implements Comparable<
         this.worldName = location.getWorld() != null ? location.getWorld().getName() : null;
     }
 
-    /**
-     * @return true when the item moved since the last check; the first call returns true so new stacks are indexed
-     */
     public boolean hasMoved() {
         if (this.item == null || !FoliaCompat.canUseEntity(this.item))
             return false;

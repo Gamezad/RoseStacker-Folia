@@ -44,14 +44,6 @@ public class GiveCommand extends BaseRoseCommand {
                 .build();
     }
 
-    /**
-     * Gives a Player duplicates of a single item.
-     * Prioritizes giving to the Player inventory and will drop extras on the ground.
-     *
-     * @param player The Player to give duplicates to
-     * @param item The ItemStack to give
-     * @param amount The amount of the ItemStack to give
-     */
     private static void giveDuplicates(Player player, ItemStack item, int amount) {
         ItemStack[] items = new ItemStack[amount];
         Arrays.fill(items, item);

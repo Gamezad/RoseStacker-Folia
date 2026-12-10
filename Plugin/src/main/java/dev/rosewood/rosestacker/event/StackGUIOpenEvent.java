@@ -15,26 +15,16 @@ public class StackGUIOpenEvent extends Event implements Cancellable {
     private final Stack<?> stack;
     private boolean cancelled;
 
-    /**
-     * @param player The player opening the stack GUI
-     * @param stack The Stack having its GUI opened
-     */
     public StackGUIOpenEvent(@NotNull Player player, @NotNull Stack<?> stack) {
         this.player = player;
         this.stack = stack;
     }
 
-    /**
-     * @return the player modifying opening the stack GUI
-     */
     @NotNull
     public Player getPlayer() {
         return this.player;
     }
 
-    /**
-     * @return the Stack having its GUI opened
-     */
     @NotNull
     public Stack<?> getStack() {
         return this.stack;

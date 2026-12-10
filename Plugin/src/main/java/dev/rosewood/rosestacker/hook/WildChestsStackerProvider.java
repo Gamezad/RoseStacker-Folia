@@ -25,12 +25,6 @@ public class WildChestsStackerProvider implements StackerProvider {
         providers.setStackerProvider(registeredProvider);
     }
 
-    /**
-     * Restores WildChests' previous provider, or its own built-in default if the previous provider
-     * belonged to a RoseStacker classloader that is being unloaded.
-     *
-     * @param logger the logger used to report cleanup failures
-     */
     public static synchronized void unregister(Logger logger) {
         WildChestsStackerProvider provider = registeredProvider;
         if (provider == null)
@@ -40,7 +34,7 @@ public class WildChestsStackerProvider implements StackerProvider {
             ProvidersManager providers = WildChestsAPI.getInstance().getProviders();
             StackerProvider currentProvider = getCurrentProvider(providers);
             if (currentProvider != null && currentProvider != provider)
-                return; // Another integration replaced us; do not overwrite it.
+                return;
 
             StackerProvider fallback = previousProvider;
             if (isRoseStackerProvider(fallback))
@@ -72,7 +66,7 @@ public class WildChestsStackerProvider implements StackerProvider {
                     if (value instanceof StackerProvider stackerProvider)
                         return stackerProvider;
                 } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-                    // The API has no getter; try other implementation fields.
+
                 }
             }
         }

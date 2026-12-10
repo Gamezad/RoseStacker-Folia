@@ -6,9 +6,6 @@ import org.bukkit.Location;
 import org.bukkit.entity.EntityType;
 import org.bukkit.event.entity.CreatureSpawnEvent;
 
-/**
- * Separate class due to classloader issues when running on Spigot
- */
 public final class PreCreatureSpawnEventHelper {
 
     private PreCreatureSpawnEventHelper() {

@@ -43,8 +43,6 @@ allprojects {
         maven { url = 'https://repo.userderezzed.dev/releases' }
         maven { url = 'https://jitpack.io' }
 
-        // This authenticated repository is only needed by maintainers with publish/repository credentials.
-        // Keep it out of ordinary local builds, where mavenUser and mavenPassword are intentionally unset.
         def mavenUser = project.findProperty('mavenUser')
         def mavenPassword = project.findProperty('mavenPassword')
         if (mavenUser && mavenPassword) {

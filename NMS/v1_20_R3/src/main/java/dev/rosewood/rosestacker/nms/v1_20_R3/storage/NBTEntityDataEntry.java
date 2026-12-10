@@ -56,7 +56,7 @@ public class NBTEntityDataEntry implements EntityDataEntry {
             this.setTag(rotationTagList, 0, FloatTag.valueOf(location.getYaw()));
             this.setTag(rotationTagList, 1, FloatTag.valueOf(location.getPitch()));
             nbt.put("Rotation", rotationTagList);
-            nbt.putUUID("UUID", UUID.randomUUID()); // Reset the UUID to resolve possible duplicates
+            nbt.putUUID("UUID", UUID.randomUUID());
 
             Optional<net.minecraft.world.entity.EntityType<?>> optionalEntity = net.minecraft.world.entity.EntityType.byString(entityType.getKey().getKey());
             if (optionalEntity.isPresent()) {
@@ -73,7 +73,6 @@ public class NBTEntityDataEntry implements EntityDataEntry {
                 if (entity == null)
                     throw new NullPointerException("Unable to create entity from NBT");
 
-                // Load NBT
                 entity.load(nbt);
 
                 if (entity instanceof Villager villager)
@@ -87,7 +86,7 @@ public class NBTEntityDataEntry implements EntityDataEntry {
                 return (LivingEntity) entity.getBukkitEntity();
             }
         } catch (Exception e) {
-            e.printStackTrace();
+            dev.rosewood.rosestacker.RoseStacker.getInstance().getLogger().log(java.util.logging.Level.WARNING, "An error occurred in the RoseStacker NMS handler", e);
         }
 
         return null;

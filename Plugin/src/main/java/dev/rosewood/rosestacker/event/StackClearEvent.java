@@ -8,11 +8,6 @@ import org.bukkit.event.Cancellable;
 import org.bukkit.event.Event;
 import org.jetbrains.annotations.NotNull;
 
-/**
- * Base event for when the stack clearall is run by either a command or other means
- *
- * @param <T> The stack type
- */
 public abstract class StackClearEvent<T extends Stack<?>> extends Event implements Cancellable {
 
     private boolean cancelled;
@@ -27,17 +22,11 @@ public abstract class StackClearEvent<T extends Stack<?>> extends Event implemen
         this.cancelled = false;
     }
 
-    /**
-     * @return the world the stacks are being removed from
-     */
     @NotNull
     public World getWorld() {
         return this.world;
     }
 
-    /**
-     * @return a modifyable list of stacks to be cleared
-     */
     @NotNull
     public List<T> getStacks() {
         return this.cleared;

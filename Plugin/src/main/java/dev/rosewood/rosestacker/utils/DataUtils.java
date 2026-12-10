@@ -34,16 +34,16 @@ import org.jetbrains.annotations.Nullable;
 
 public final class DataUtils {
 
-    private static final NamespacedKey ENTITY_KEY = new NamespacedKey(RoseStacker.getInstance(), "stacked_entity_data");
+    private static final NamespacedKey ENTITY_KEY = new NamespacedKey("rosestacker", "stacked_entity_data");
     private static final int ENTITY_DATA_VERSION = 3;
 
-    private static final NamespacedKey ITEM_KEY = new NamespacedKey(RoseStacker.getInstance(), "stacked_item_data");
+    private static final NamespacedKey ITEM_KEY = new NamespacedKey("rosestacker", "stacked_item_data");
     private static final int ITEM_DATA_VERSION = 1;
 
-    private static final NamespacedKey CHUNK_SPAWNERS_KEY = new NamespacedKey(RoseStacker.getInstance(), "stacked_spawner_data");
+    private static final NamespacedKey CHUNK_SPAWNERS_KEY = new NamespacedKey("rosestacker", "stacked_spawner_data");
     private static final int SPAWNER_DATA_VERSION = 1;
 
-    private static final NamespacedKey CHUNK_BLOCKS_KEY = new NamespacedKey(RoseStacker.getInstance(), "stacked_block_data");
+    private static final NamespacedKey CHUNK_BLOCKS_KEY = new NamespacedKey("rosestacker", "stacked_block_data");
     private static final int BLOCK_DATA_VERSION = 1;
 
     public static StackedEntity readStackedEntity(LivingEntity entity, StackedEntityDataStorageType storageType) {
@@ -178,13 +178,6 @@ public final class DataUtils {
         return readStackedSpawners(chunk, null);
     }
 
-    /**
-     * Reads the spawner stacks stored on a chunk.
-     *
-     * @param chunk  the chunk to read the spawner stacks from
-     * @param filter only blocks matching this filter are restored, null to restore all of them
-     * @return the restored spawner stacks
-     */
     public static List<StackedSpawner> readStackedSpawners(Chunk chunk, @Nullable Predicate<Block> filter) {
         PersistentDataContainer pdc = chunk.getPersistentDataContainer();
 
@@ -214,15 +207,14 @@ public final class DataUtils {
                     try {
                         stackedSpawners.add(new StackedSpawner(stackSize, block, placedByPlayer, false));
                     } catch (Exception e) {
-                        // A single spawner that fails to restore must not throw away the rest of the chunk
+
                         RoseStacker.getInstance().getLogger().warning("Failed to restore a spawner stack at "
                                 + block.getLocation() + ", it will fall back to a single spawner: " + e);
                     }
                 }
             }
         } catch (Exception e) {
-            // Keep the data: deleting it would permanently turn every spawner in this chunk into a single
-            // spawner while they keep spawning with the spawn count of their old stacks
+
             RoseStacker.getInstance().getLogger().warning("Failed to read the stored spawner stacks of chunk "
                     + chunk.getX() + ", " + chunk.getZ() + ", the data was kept: " + e);
         }
@@ -230,13 +222,6 @@ public final class DataUtils {
         return stackedSpawners;
     }
 
-    /**
-     * Writes the given spawner stacks to the chunk they belong to.
-     *
-     * @param stackedSpawners the spawner stacks to store
-     * @param chunk           the chunk to store them in
-     * @return true if the data was stored, false if storing it failed
-     */
     public static boolean writeStackedSpawners(Collection<StackedSpawner> stackedSpawners, Chunk chunk) {
         try {
             PersistentDataContainer pdc = chunk.getPersistentDataContainer();
@@ -256,7 +241,6 @@ public final class DataUtils {
                     dataOutput.writeBoolean(stackedSpawner.isPlacedByPlayer());
                 }
 
-                // Serialize that array
                 dataOutput.close();
                 data = outputStream.toByteArray();
             }
@@ -264,8 +248,7 @@ public final class DataUtils {
             pdc.set(CHUNK_SPAWNERS_KEY, PersistentDataType.BYTE_ARRAY, data);
             return true;
         } catch (Exception e) {
-            // The caller needs to know: losing this data turns every spawner stack in the chunk back into
-            // a single spawner while the spawners keep spawning with the spawn count of their old stacks
+
             RoseStacker.getInstance().getLogger().warning("Failed to store the spawner stacks of chunk "
                     + chunk.getX() + ", " + chunk.getZ() + ", it will be retried on the next save: " + e);
             return false;
@@ -295,15 +278,14 @@ public final class DataUtils {
                     try {
                         stackedBlocks.add(new StackedBlock(stackSize, chunk.getBlock(x, y, z), false));
                     } catch (Exception e) {
-                        // A single block that fails to restore must not throw away the rest of the chunk
+
                         RoseStacker.getInstance().getLogger().warning("Failed to restore a stacked block in chunk "
                                 + chunk.getX() + ", " + chunk.getZ() + ": " + e);
                     }
                 }
             }
         } catch (Exception e) {
-            // Keep the data: deleting it would permanently turn every stacked block in this chunk into a
-            // single block
+
             RoseStacker.getInstance().getLogger().warning("Failed to read the stored stacked blocks of chunk "
                     + chunk.getX() + ", " + chunk.getZ() + ", the data was kept: " + e);
         }
@@ -329,7 +311,6 @@ public final class DataUtils {
                     dataOutput.writeInt(stackedBlock.getLocation().getBlockZ() & 0xF);
                 }
 
-                // Serialize that array
                 dataOutput.close();
                 data = outputStream.toByteArray();
             }

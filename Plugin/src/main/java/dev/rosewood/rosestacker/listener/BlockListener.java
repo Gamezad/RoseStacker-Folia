@@ -82,7 +82,6 @@ public class BlockListener implements Listener {
         if (this.stackManager.isAreaDisabled(event.getClickedBlock().getLocation()))
             return;
 
-        // Check for interacting with certain stacked blocks
         ItemStack item = event.getItem();
         if (this.stackManager.isBlockStackingEnabled() && this.stackManager.isBlockStacked(block)) {
             if (block.getType() == Material.DRAGON_EGG) {
@@ -116,7 +115,7 @@ public class BlockListener implements Listener {
             if (this.stackManager.isSpawnerStackingEnabled() && block.getType() == Material.SPAWNER && SettingKey.SPAWNER_GUI_ENABLED.get() && isNotSneakOverriding) {
                 StackedSpawner stackedSpawner = this.stackManager.getStackedSpawner(block);
                 if (stackedSpawner == null)
-                    stackedSpawner = this.stackManager.createSpawnerStack(block, 1, false); // Doesn't exist, need it to in order to open the GUI
+                    stackedSpawner = this.stackManager.createSpawnerStack(block, 1, false);
 
                 if (stackedSpawner != null) {
                     stackedSpawner.openGui(event.getPlayer());
@@ -146,7 +145,7 @@ public class BlockListener implements Listener {
 
             StackedSpawner stackedSpawner = this.stackManager.getStackedSpawner(block);
             if (stackedSpawner == null) {
-                // Check if the spawner type is disabled, if it is just ignore the rest of the event, otherwise create a new stacked spawner
+
                 CreatureSpawner creatureSpawner = (CreatureSpawner) block.getState();
                 SpawnerStackSettings spawnerStackSettings = this.stackSettingManager.getSpawnerStackSettings(creatureSpawner);
                 if (spawnerStackSettings == null || !spawnerStackSettings.isStackingEnabled())
@@ -170,7 +169,7 @@ public class BlockListener implements Listener {
             if (this.tryDropSpawners(player, dropLocation, spawnerType, breakAmount, stackedSpawner.isPlacedByPlayer())) {
                 BlockLoggingHook.recordBlockBreak(player, block);
                 if (breakAmount == stackedSpawner.getStackSize()) {
-                    // Fix an issue where Insights can't detect the last spawner broken when the hook is disabled
+
                     if (!SettingKey.MISC_INSIGHTS_LOGGING.get() && Bukkit.getPluginManager().isPluginEnabled("Insights"))
                         InsightsHook.modifyBlockAmount(block, -1);
                     stackedSpawner.setStackSize(0);
@@ -227,7 +226,7 @@ public class BlockListener implements Listener {
 
             BlockLoggingHook.recordBlockBreak(player, block);
             if (breakAmount == stackedBlock.getStackSize()) {
-                // Fix an issue where Insights can't detect the last block broken when the hook is disabled
+
                 if (!SettingKey.MISC_INSIGHTS_LOGGING.get() && Bukkit.getPluginManager().isPluginEnabled("Insights"))
                     InsightsHook.modifyBlockAmount(block, -1);
                 stackedBlock.setStackSize(0);
@@ -252,16 +251,6 @@ public class BlockListener implements Listener {
         ItemUtils.damageTool(player);
     }
 
-    /**
-     * Tries to drop spawners that a player broke
-     *
-     * @param player The Player
-     * @param dropLocation The location to drop the items
-     * @param spawnerType The type of entity the spawner spawns
-     * @param amount The amount to try to drop
-     * @param placedByPlayer whether or not the spawner was placed by a player
-     * @return true if spawners weren't protected, false otherwise
-     */
     private boolean tryDropSpawners(Player player, Location dropLocation, SpawnerType spawnerType, int amount, boolean placedByPlayer) {
         ItemStack itemInHand = player.getInventory().getItemInMainHand();
         if (dropLocation.getWorld() == null)
@@ -312,7 +301,7 @@ public class BlockListener implements Listener {
                     int attempts = amount - destroyAmount;
                     destroyAmount += attempts - StackerUtils.countPassedChances(chance, attempts);
                 } else {
-                    destroyAmount += amount; // Destroy all spawners with no silk touch while it's required
+                    destroyAmount += amount;
                 }
             }
 
@@ -355,7 +344,7 @@ public class BlockListener implements Listener {
         }
 
         if (dropToInventory) {
-            // Inventory changes must happen on the region that owns the player (Folia)
+
             ThreadUtils.runOnPrimary(player, () -> {
                 Collection<ItemStack> remainingItems = player.getInventory().addItem(itemsToDrop.toArray(ItemStack[]::new)).values();
                 if (!remainingItems.isEmpty())
@@ -448,8 +437,8 @@ public class BlockListener implements Listener {
                     continue;
 
                 int finalDestroyAmount = destroyAmount;
-                Location dropLocation = StackerUtils.adjustBlockLocation(block.getLocation()); // Captured on the owning region
-                ThreadUtils.runSync(dropLocation, () -> { // Delay a tick so the items aren't destroyed by the explosion
+                Location dropLocation = StackerUtils.adjustBlockLocation(block.getLocation());
+                ThreadUtils.runSync(dropLocation, () -> {
                     if (SettingKey.BLOCK_BREAK_ENTIRE_STACK_INTO_SEPARATE.get()) {
                         ItemStack blockItem = new ItemStack(type, 1);
                         this.stackManager.dropItemStack(blockItem, finalDestroyAmount, dropLocation, true);
@@ -506,8 +495,8 @@ public class BlockListener implements Listener {
                     continue;
 
                 int finalDestroyAmount = destroyAmount;
-                Location dropLocation = StackerUtils.adjustBlockLocation(block.getLocation()); // Captured on the owning region
-                ThreadUtils.runSync(dropLocation, () -> { // Delay a tick so the items aren't destroyed by the explosion
+                Location dropLocation = StackerUtils.adjustBlockLocation(block.getLocation());
+                ThreadUtils.runSync(dropLocation, () -> {
                     if (SettingKey.SPAWNER_BREAK_ENTIRE_STACK_INTO_SEPARATE.get()) {
                         ItemStack spawnerItem = ItemUtils.getSpawnerAsStackedItemStack(spawnerType, 1);
                         this.stackManager.dropItemStack(spawnerItem, finalDestroyAmount, dropLocation, true);
@@ -571,16 +560,14 @@ public class BlockListener implements Listener {
 
         Player player = event.getPlayer();
 
-        // Block is transforming from one type to another, ignore this to prevent potential duplication
         Material replacedType = event.getBlockReplacedState().getType();
-        if (replacedType.isSolid() && !replacedType.name().equals("SCULK_VEIN")) // For whatever reason SCULK_VEIN blocks are marked as solid even though they can be replaced??
+        if (replacedType.isSolid() && !replacedType.name().equals("SCULK_VEIN"))
             return;
 
         Block against = event.getBlockAgainst();
         if (against.equals(block))
             against = against.getRelative(BlockFace.DOWN);
 
-        // Get the block in the player's hand that's being placed
         ItemStack placedItem = player.getInventory().getItemInMainHand();
         boolean isOffHand = false;
         if (placedItem.getType() == Material.AIR || !placedItem.getType().isBlock()) {
@@ -588,7 +575,6 @@ public class BlockListener implements Listener {
             isOffHand = true;
         }
 
-        // Will be true if we are adding to an existing stack (including a stack of 1), or false if we are creating a new one from an itemstack with a stack value
         boolean isDistanceStack = false;
         boolean isAdditiveStack = against.getType() == block.getType();
         SpawnerType spawnerType = placedItem.getType() == Material.SPAWNER ? ItemUtils.getStackedItemSpawnerType(placedItem) : null;
@@ -609,7 +595,6 @@ public class BlockListener implements Listener {
                 return;
         }
 
-        // See if we can stack the spawner (if applicable) into one nearby
         int autoStackRange = SettingKey.SPAWNER_AUTO_STACK_RANGE.get();
         boolean autoStackChunk = SettingKey.SPAWNER_AUTO_STACK_CHUNK.get();
         boolean useAutoStack = autoStackRange > 0 || autoStackChunk;
@@ -632,7 +617,6 @@ public class BlockListener implements Listener {
             }
         }
 
-        // Don't allow placing if they don't have permission
         if (spawnerType != null && SettingKey.SPAWNER_ADVANCED_PERMISSIONS.get()
                 && !player.hasPermission("rosestacker.spawnerplace." + spawnerType.getEnumName().toLowerCase())) {
             this.rosePlugin.getManager(LocaleManager.class).sendMessage(player, "spawner-advanced-place-no-permission");
@@ -653,7 +637,7 @@ public class BlockListener implements Listener {
 
         if (isAdditiveStack && ((!player.isSneaking() || (SettingKey.SPAWNER_STACK_ENTIRE_HAND_WHEN_SNEAKING.get() && placedItem.getType() == Material.SPAWNER)) || against.getType().isInteractable() || isDistanceStack)) {
             if (block.getType() == Material.SPAWNER) {
-                // Handle spawner stacking
+
                 if (againstSpawner == null)
                     againstSpawner = this.stackManager.getStackedSpawner(against);
 
@@ -704,7 +688,6 @@ public class BlockListener implements Listener {
 
                 againstSpawner.increaseStackSize(stackAmount);
 
-                // Fling particles from the attempted place location to the actual place location
                 if (isDistanceStack && SettingKey.SPAWNER_AUTO_STACK_PARTICLES.get()) {
                     for (int i = 0; i < 50; i++) {
                         Vector offset = Vector.getRandom();
@@ -718,13 +701,11 @@ public class BlockListener implements Listener {
                     }
                 }
 
-                // Take an item from the player's hand
                 ItemUtils.takeItems(itemsToTake, player, isOffHand ? EquipmentSlot.OFF_HAND : EquipmentSlot.HAND);
             } else {
                 if (!this.stackManager.isBlockTypeStackable(against))
                     return;
 
-                // Handle normal block stacking
                 StackedBlock stackedBlock = this.stackManager.getStackedBlock(against);
 
                 if (stackedBlock != null) {
@@ -760,7 +741,6 @@ public class BlockListener implements Listener {
                         return;
                     }
 
-                    // If stacking beacons, remove the effects
                     if (against.getType() == Material.BEACON) {
                         Beacon beacon = (Beacon) against.getState();
                         beacon.setPrimaryEffect(null);
@@ -771,14 +751,13 @@ public class BlockListener implements Listener {
 
                 stackedBlock.increaseStackSize(stackAmount);
 
-                // Take an item from the player's hand
                 ItemUtils.takeItems(1, player, isOffHand ? EquipmentSlot.OFF_HAND : EquipmentSlot.HAND);
             }
 
             event.setCancelled(true);
             BlockLoggingHook.recordBlockPlace(player, against);
-        } else { // Handle singular items that have a stack multiplier
-            // Set the spawner type
+        } else {
+
             if (placedItem.getType() == Material.SPAWNER) {
                 if (spawnerType == null)
                     return;
@@ -840,7 +819,6 @@ public class BlockListener implements Listener {
                 this.stackManager.createBlockStack(block, stackAmount);
             }
 
-            // Take an item from the player's hand
             ItemUtils.takeItems(1, player, isOffHand ? EquipmentSlot.OFF_HAND : EquipmentSlot.HAND);
         }
     }
@@ -877,8 +855,6 @@ public class BlockListener implements Listener {
         if (!this.stackManager.isSpawnerStackingEnabled())
             return;
 
-        // Don't want to be able to get exp from stacked spawners, so just remove it all together
-        // We will handle dropping experience ourselves for when spawners actually break
         if (event.getBlock().getType() == Material.SPAWNER)
             event.setExpToDrop(0);
     }
@@ -898,7 +874,6 @@ public class BlockListener implements Listener {
         if (this.stackManager.isAreaDisabled(event.getEntity().getLocation()) || !this.stackManager.isBlockStackingEnabled())
             return;
 
-        // Do not allow the entity to be spawned if there is a stacked block too close to the entity location
         for (int x = -1; x <= 1; x++) {
             for (int y = -1; y <= 1; y++) {
                 for (int z = -1; z <= 1; z++) {

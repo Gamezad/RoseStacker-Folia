@@ -29,7 +29,6 @@ public class BiomeConditionTag extends ConditionTag {
         if (values.length == 0)
             return false;
 
-
         for (String value : values) {
             Biome biome = VersionUtils.getBiome(value);
             if (biome != null)

@@ -20,7 +20,7 @@ public class AsyncEntityDeathEventImpl extends EntityDeathEvent implements Async
         try {
             asyncField = ReflectionUtils.getFieldByPositionAndType(Event.class, 0, boolean.class);
         } catch (IllegalStateException e) {
-            e.printStackTrace();
+            dev.rosewood.rosestacker.RoseStacker.getInstance().getLogger().log(java.util.logging.Level.WARNING, "An error occurred in the RoseStacker NMS handler", e);
         }
     }
 
@@ -29,7 +29,7 @@ public class AsyncEntityDeathEventImpl extends EntityDeathEvent implements Async
         try {
             asyncField.set(this, !Bukkit.isPrimaryThread());
         } catch (IllegalAccessException e) {
-            e.printStackTrace();
+            dev.rosewood.rosestacker.RoseStacker.getInstance().getLogger().log(java.util.logging.Level.WARNING, "An error occurred in the RoseStacker NMS handler", e);
         }
     }
 

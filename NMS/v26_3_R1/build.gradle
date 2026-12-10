@@ -6,14 +6,3 @@ dependencies {
     compileOnly 'com.mojang:datafixerupper:8.0.16'
     compileOnly 'io.netty:netty-all:4.1.68.Final'
 }
-
-// To verify everything compiles on Paper use this
-//plugins {
-//    id("io.papermc.paperweight.userdev") version "2.0.0-beta.24"
-//}
-//
-//dependencies {
-//    compileOnly project(':NMS:Wrapper')
-//    compileOnly project(':Plugin')
-//    paperweight.paperDevBundle("26.3.build.+")
-//}

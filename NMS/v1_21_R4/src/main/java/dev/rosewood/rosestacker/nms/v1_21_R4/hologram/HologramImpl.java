@@ -23,8 +23,8 @@ import org.bukkit.entity.Player;
 public class HologramImpl extends Hologram {
 
     private static final List<SynchedEntityData.DataValue<?>> DATA_VALUES = List.of(
-            SynchedEntityData.DataValue.create(EntityDataSerializers.BYTE.createAccessor(15), (byte) 3), // Billboard Constraint (Center)
-            SynchedEntityData.DataValue.create(EntityDataSerializers.FLOAT.createAccessor(17), 1.0F)     // Visibility, always visible since these are hidden behind walls
+            SynchedEntityData.DataValue.create(EntityDataSerializers.BYTE.createAccessor(15), (byte) 3),
+            SynchedEntityData.DataValue.create(EntityDataSerializers.FLOAT.createAccessor(17), 1.0F)
     );
 
     public HologramImpl(List<String> text, Location location, Supplier<Integer> entityIdSupplier) {

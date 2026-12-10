@@ -42,14 +42,8 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.server.PluginDisableEvent;
 import org.bukkit.plugin.PluginManager;
 
-/**
- * @author Esophose
- */
 public class RoseStacker extends RosePlugin implements Listener {
 
-    /**
-     * The running instance of RoseStacker on the server
-     */
     private static RoseStacker instance;
     private RoseStackerPlaceholderExpansion placeholderExpansion;
 
@@ -65,7 +59,7 @@ public class RoseStacker extends RosePlugin implements Listener {
 
     @Override
     public void onEnable() {
-        // PlugMan may re-enable the same JavaPlugin object without reconstructing it.
+
         instance = this;
         super.onEnable();
     }
@@ -85,7 +79,7 @@ public class RoseStacker extends RosePlugin implements Listener {
 
     @Override
     public void enable() {
-        // Register listeners
+
         PluginManager pluginManager = Bukkit.getPluginManager();
         pluginManager.registerEvents(this, this);
         pluginManager.registerEvents(new BlockListener(this), this);
@@ -113,7 +107,6 @@ public class RoseStacker extends RosePlugin implements Listener {
             }
         }
 
-        // Try to hook with PlaceholderAPI
         if (Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) {
             RoseStackerPlaceholderExpansion expansion = new RoseStackerPlaceholderExpansion(this);
             if (expansion.register()) {
@@ -123,7 +116,6 @@ public class RoseStacker extends RosePlugin implements Listener {
             }
         }
 
-        // Try to hook with ShopGuiPlus and skyblock plugins
         ThreadUtils.runSync(() -> {
             if (Bukkit.getPluginManager().isPluginEnabled("ShopGUIPlus"))
                 ShopGuiPlusHook.setupSpawners(this);
@@ -133,13 +125,9 @@ public class RoseStacker extends RosePlugin implements Listener {
                 pluginManager.registerEvents(skyblockHookListener, this);
         });
 
-        // Try to hook with WildChests
         if (Bukkit.getPluginManager().isPluginEnabled("WildChests"))
             WildChestsStackerProvider.register();
 
-        // Folia: listen for the point where region threads start ticking in parallel so startup-time
-        // world scans can be distinguished from runtime reloads, and backfill chunk maintenance tasks
-        // for chunks that were loaded before this plugin was listening
         try {
             Class.forName("io.papermc.paper.threadedregions.RegionizedServerInitEvent");
             pluginManager.registerEvents(new FoliaListener(this), this);
@@ -150,7 +138,7 @@ public class RoseStacker extends RosePlugin implements Listener {
                     stackManager.backfillChunkMaintenance();
             }
         } catch (ClassNotFoundException e) {
-            // Not running a server with Folia API classes, nothing to do
+
         }
     }
 
@@ -165,8 +153,6 @@ public class RoseStacker extends RosePlugin implements Listener {
         if (event.getPlugin() != this)
             return;
 
-        // Stop callbacks while Bukkit/Paper still considers the plugin enabled. Folia region tasks
-        // can still be scheduled below to persist each region's world data safely.
         this.getScheduler().cancelAllTasks();
         ThreadUtils.cancelRegionTasks();
         HandlerList.unregisterAll((org.bukkit.plugin.Plugin) this);
@@ -208,8 +194,6 @@ public class RoseStacker extends RosePlugin implements Listener {
             }
         }
 
-        // Remove plugin listeners explicitly as well as relying on PluginManager.disablePlugin. This
-        // keeps re-enable/unload paths clean for plugin managers that call lifecycle methods directly.
         HandlerList.unregisterAll((org.bukkit.plugin.Plugin) this);
     }
 

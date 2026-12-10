@@ -44,6 +44,11 @@ public class HologramManager extends Manager implements Listener {
         HandlerList.unregisterAll(this);
         Bukkit.getPluginManager().registerEvents(this, this.rosePlugin);
 
+        if (this.watcherTask != null) {
+            this.watcherTask.cancel();
+            this.watcherTask = null;
+        }
+
         this.watcherTask = this.rosePlugin.getScheduler().runTaskTimerAsync(this::updateWatchers, 0L, SettingKey.HOLOGRAM_UPDATE_FREQUENCY.get());
         this.renderDistanceSqrd = SettingKey.BLOCK_DYNAMIC_TAG_VIEW_RANGE.get() * SettingKey.BLOCK_DYNAMIC_TAG_VIEW_RANGE.get();
         this.hideThroughWalls = SettingKey.BLOCK_DYNAMIC_TAG_VIEW_RANGE_WALL_DETECTION_ENABLED.get();
@@ -64,15 +69,26 @@ public class HologramManager extends Manager implements Listener {
 
     private void updateWatchers() {
         if (FoliaCompat.isFolia()) {
-            // Holograms are pure packet displays (no world state), only the range/LOS checks need care:
-            // player positions come from region-safe snapshots and raycasts fall back gracefully
             PlayerCacheManager playerCacheManager = this.rosePlugin.getManager(PlayerCacheManager.class);
             if (playerCacheManager == null)
                 return;
 
-            for (Hologram hologram : this.holograms.values())
-                for (PlayerCacheManager.PlayerSnapshot snapshot : playerCacheManager.getSnapshots())
-                    this.updateWatcher(snapshot, hologram);
+            Collection<PlayerCacheManager.PlayerSnapshot> snapshots = playerCacheManager.getSnapshots();
+            if (snapshots.isEmpty())
+                return;
+
+            Collection<Hologram> holograms = this.holograms.values();
+            for (PlayerCacheManager.PlayerSnapshot snapshot : snapshots) {
+                if (!snapshot.isValid())
+                    continue;
+
+                Player player = Bukkit.getPlayer(snapshot.getPlayerId());
+                if (player == null)
+                    continue;
+
+                for (Hologram hologram : holograms)
+                    this.updateWatcherSnapshot(player, hologram, snapshot);
+            }
 
             return;
         }
@@ -93,13 +109,7 @@ public class HologramManager extends Manager implements Listener {
         }
     }
 
-    /**
-     * Folia variant of {@link #updateWatcher(Player, Hologram)} using a region-safe player snapshot
-     */
-    private void updateWatcher(PlayerCacheManager.PlayerSnapshot snapshot, Hologram hologram) {
-        if (!snapshot.isValid())
-            return;
-
+    private void updateWatcherSnapshot(Player player, Hologram hologram, PlayerCacheManager.PlayerSnapshot snapshot) {
         Location hologramLocation = hologram.getLocation();
         if (hologramLocation.getWorld() == null || !hologramLocation.getWorld().getName().equals(snapshot.getWorldName()))
             return;
@@ -109,17 +119,13 @@ public class HologramManager extends Manager implements Listener {
         double dz = snapshot.getZ() - hologramLocation.getZ();
         boolean inRange = dx * dx + dy * dy + dz * dz <= this.renderDistanceSqrd;
 
-        Player player = Bukkit.getPlayer(snapshot.getPlayerId());
-        if (player == null)
-            return;
-
         if (inRange) {
             hologram.addWatcher(player);
             if (this.hideThroughWalls) {
                 try {
                     hologram.setVisibility(player, this.nmsHandler.hasLineOfSight(player, hologram.getDisplayLocation()));
                 } catch (Throwable e) {
-                    // The raycast crossed a region boundary; keep the current visibility state
+
                 }
             }
         } else {
@@ -134,15 +140,18 @@ public class HologramManager extends Manager implements Listener {
     @EventHandler
     public void onPlayerJoin(PlayerJoinEvent event) {
         if (FoliaCompat.isFolia()) {
-            // Give PlayerCacheManager a moment to prime the player's snapshot, then run the snapshot pass
             ThreadUtils.runAsyncDelayed(() -> {
                 PlayerCacheManager playerCacheManager = this.rosePlugin.getManager(PlayerCacheManager.class);
                 PlayerCacheManager.PlayerSnapshot snapshot = playerCacheManager != null ? playerCacheManager.getSnapshot(event.getPlayer().getUniqueId()) : null;
                 if (snapshot == null || !snapshot.isValid())
                     return;
 
+                Player player = Bukkit.getPlayer(snapshot.getPlayerId());
+                if (player == null)
+                    return;
+
                 for (Hologram hologram : this.holograms.values())
-                    this.updateWatcher(snapshot, hologram);
+                    this.updateWatcherSnapshot(player, hologram, snapshot);
             }, 2L);
             return;
         }
@@ -174,12 +183,6 @@ public class HologramManager extends Manager implements Listener {
         });
     }
 
-    /**
-     * Creates or updates a hologram at the given location
-     *
-     * @param location The location of the hologram
-     * @param text The text for the hologram
-     */
     public void createOrUpdateHologram(Location location, List<String> text) {
         Hologram hologram = this.holograms.get(location);
         if (hologram == null) {
@@ -187,11 +190,20 @@ public class HologramManager extends Manager implements Listener {
             this.holograms.put(location, hologram);
 
             if (FoliaCompat.isFolia()) {
-                // Initial watchers from region-safe snapshots; the periodic watcher pass keeps them fresh
                 PlayerCacheManager playerCacheManager = this.rosePlugin.getManager(PlayerCacheManager.class);
-                if (playerCacheManager != null)
-                    for (PlayerCacheManager.PlayerSnapshot snapshot : playerCacheManager.getSnapshots())
-                        this.updateWatcher(snapshot, hologram);
+                if (playerCacheManager != null) {
+                    Collection<PlayerCacheManager.PlayerSnapshot> snapshots = playerCacheManager.getSnapshots();
+                    for (PlayerCacheManager.PlayerSnapshot snapshot : snapshots) {
+                        if (!snapshot.isValid())
+                            continue;
+
+                        Player player = Bukkit.getPlayer(snapshot.getPlayerId());
+                        if (player == null)
+                            continue;
+
+                        this.updateWatcherSnapshot(player, hologram, snapshot);
+                    }
+                }
             } else {
                 for (Player player : Bukkit.getOnlinePlayers())
                     this.updateWatcher(player, hologram);
@@ -201,11 +213,10 @@ public class HologramManager extends Manager implements Listener {
         }
     }
 
-    /**
-     * Deletes a hologram at a given location if one exists
-     *
-     * @param location The location of the hologram
-     */
+    public boolean hasHologram(Location location) {
+        return this.holograms.containsKey(location);
+    }
+
     public void deleteHologram(Location location) {
         Hologram hologram = this.holograms.get(location);
         if (hologram != null) {

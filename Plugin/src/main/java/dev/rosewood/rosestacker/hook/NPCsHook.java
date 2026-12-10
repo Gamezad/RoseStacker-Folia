@@ -39,16 +39,9 @@ public class NPCsHook {
 
     private static final NamespacedKey LEVELLEDMOBS_KEY = new NamespacedKey("levelledmobs", "level");
 
-    // Citizens, Shopkeepers, EpicBosses, EliteMobs and SimplePets are no longer available from any
-    // public Maven repository, so their APIs are resolved reflectively from the plugins running on
-    // the server. Lookups are cached so the hot stacking path never repeats resolution work.
-
     private static final Map<String, Optional<Class<?>>> CLASS_CACHE = new ConcurrentHashMap<>();
     private static final Map<String, Optional<Method>> METHOD_CACHE = new ConcurrentHashMap<>();
 
-    /**
-     * @return true if Citizens is enabled, false otherwise
-     */
     public static boolean citizensEnabled() {
         if (citizensEnabled != null)
             return citizensEnabled;
@@ -56,9 +49,6 @@ public class NPCsHook {
         return citizensEnabled = Bukkit.getPluginManager().isPluginEnabled("Citizens");
     }
 
-    /**
-     * @return true if ShopKeepers is enabled, false otherwise
-     */
     public static boolean shopkeepersEnabled() {
         if (shopkeepersEnabled != null)
             return shopkeepersEnabled;
@@ -66,9 +56,6 @@ public class NPCsHook {
         return shopkeepersEnabled = Bukkit.getPluginManager().isPluginEnabled("Shopkeepers");
     }
 
-    /**
-     * @return true if MythicMobs is enabled, false otherwise
-     */
     public static boolean mythicMobsEnabled() {
         if (mythicMobsEnabled != null)
             return mythicMobsEnabled;
@@ -76,9 +63,6 @@ public class NPCsHook {
         return mythicMobsEnabled = Bukkit.getPluginManager().isPluginEnabled("MythicMobs");
     }
 
-    /**
-     * @return true if EpicBosses is enabled, false otherwise
-     */
     public static boolean epicBossesEnabled() {
         if (epicBossesEnabled != null)
             return epicBossesEnabled;
@@ -86,9 +70,6 @@ public class NPCsHook {
         return epicBossesEnabled = Bukkit.getPluginManager().isPluginEnabled("EpicBosses");
     }
 
-    /**
-     * @return true if EliteMobs is enabled, false otherwise
-     */
     public static boolean eliteMobsEnabled() {
         if (eliteMobsEnabled != null)
             return eliteMobsEnabled;
@@ -96,9 +77,6 @@ public class NPCsHook {
         return eliteMobsEnabled = Bukkit.getPluginManager().isPluginEnabled("EliteMobs");
     }
 
-    /**
-     * @return true if Boss is enabled, false otherwise
-     */
     public static boolean bossEnabled() {
         if (bossEnabled != null)
             return bossEnabled;
@@ -106,9 +84,6 @@ public class NPCsHook {
         return bossEnabled = Bukkit.getPluginManager().isPluginEnabled("Boss");
     }
 
-    /**
-     * @return true if ProCosmetics is enabled, false otherwise
-     */
     public static boolean proCosmeticsEnabled() {
         if (proCosmeticsEnabled != null)
             return proCosmeticsEnabled;
@@ -116,9 +91,6 @@ public class NPCsHook {
         return proCosmeticsEnabled = Bukkit.getPluginManager().isPluginEnabled("ProCosmetics");
     }
 
-    /**
-     * @return true if InfernalMobs is enabled, false otherwise
-     */
     public static boolean infernalMobsEnabled() {
         if (infernalMobsEnabled != null)
             return infernalMobsEnabled;
@@ -126,9 +98,6 @@ public class NPCsHook {
         return infernalMobsEnabled = Bukkit.getPluginManager().isPluginEnabled("InfernalMobs");
     }
 
-    /**
-     * @return true if SimplePets is enabled, false otherwise
-     */
     public static boolean simplePetsEnabled() {
         if (simplePetsEnabled != null)
             return simplePetsEnabled;
@@ -146,9 +115,6 @@ public class NPCsHook {
         return simplePetsEnabled = true;
     }
 
-    /**
-     * @return true if LevelledMobs is enabled, false otherwise
-     */
     public static boolean levelledMobsEnabled() {
         if (levelledMobsEnabled != null)
             return levelledMobsEnabled;
@@ -156,9 +122,6 @@ public class NPCsHook {
         return levelledMobsEnabled = Bukkit.getPluginManager().isPluginEnabled("LevelledMobs");
     }
 
-    /**
-     * @return true if VillagerMarket is enabled, false otherwise
-     */
     public static boolean villagerMarketEnabled() {
         if (villagerMarketEnabled != null)
             return villagerMarketEnabled;
@@ -183,9 +146,6 @@ public class NPCsHook {
         return mypetEnabled = true;
     }
 
-    /**
-     * @return true if any NPC plugin is enabled, false otherwise
-     */
     public static boolean anyEnabled() {
         return citizensEnabled()
                 || shopkeepersEnabled()
@@ -201,12 +161,6 @@ public class NPCsHook {
                 || mypetEnabled();
     }
 
-    /**
-     * Checks if a LivingEntity is considered an NPC
-     *
-     * @param entity The LivingEntity to check
-     * @return true if the given LivingEntity is considered an NPC, false otherwise
-     */
     public static boolean isNPC(LivingEntity entity) {
         boolean npc = false;
 
@@ -258,8 +212,6 @@ public class NPCsHook {
         }
     }
 
-    // Reflection-based checks for plugins whose APIs are not hosted on any public Maven repository
-
     private static boolean checkCitizens(LivingEntity entity) {
         Class<?> api = findClass("Citizens", "net.citizensnpcs.api.CitizensAPI");
         if (api == null || !asBoolean(callStatic(api, "hasImplementation")))
@@ -303,14 +255,6 @@ public class NPCsHook {
         return simplePets != null && asBoolean(callStatic(simplePets, "isPetEntity", entity));
     }
 
-    /**
-     * Loads a class through the classloader of the plugin that owns it, falling back to a regular
-     * class lookup. Results are cached; a class that cannot be found is remembered as absent.
-     *
-     * @param pluginName the plugin providing the class
-     * @param className  the fully qualified class name
-     * @return the class, or null if it could not be loaded
-     */
     private static Class<?> findClass(String pluginName, String className) {
         return CLASS_CACHE.computeIfAbsent(className, key -> {
             try {
@@ -318,7 +262,7 @@ public class NPCsHook {
                 if (plugin != null)
                     return Optional.of(Class.forName(className, false, plugin.getClass().getClassLoader()));
             } catch (ClassNotFoundException | LinkageError ignored) {
-                // Fall through to the generic lookup below
+
             }
 
             try {
@@ -360,11 +304,6 @@ public class NPCsHook {
         return value instanceof Boolean result && result;
     }
 
-    /**
-     * Finds the best matching method for the given name and arguments, preferring an exact parameter
-     * match over an assignable one and non-bridge methods over synthetic bridges. Cached per class,
-     * method name and argument count.
-     */
     private static Method findMethod(Class<?> clazz, String methodName, Object... args) {
         String key = clazz.getName() + '#' + methodName + '/' + args.length;
         return METHOD_CACHE.computeIfAbsent(key, k -> Optional.ofNullable(resolveMethod(clazz, methodName, args)))

@@ -54,9 +54,6 @@ import org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason;
 import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.NotNull;
 
-/**
- * Manages {@link StackingThread} and chunk processing
- */
 public class StackManager extends Manager implements StackingLogic {
 
     private final Map<UUID, StackingThread> stackingThreads;
@@ -90,13 +87,19 @@ public class StackManager extends Manager implements StackingLogic {
     @Override
     public void reload() {
         this.entityDataStorageType = StackedEntityDataStorageType.fromName(SettingKey.ENTITY_DATA_STORAGE_TYPE.get());
+
+        this.disabledWorldPatterns.clear();
+        this.enabledWorldPatterns.clear();
         this.disabledWorldPatterns.addAll(this.compileWorldNamePatterns(SettingKey.DISABLED_WORLDS.get()));
         this.enabledWorldPatterns.addAll(this.compileWorldNamePatterns(SettingKey.ENABLED_WORLDS.get()));
 
-        // Load a new StackingThread per world
         Bukkit.getWorlds().forEach(this::loadWorld);
 
-        // Kick off autosave task if enabled
+        if (this.autosaveTask != null) {
+            this.autosaveTask.cancel();
+            this.autosaveTask = null;
+        }
+
         long autosaveFrequency = SettingKey.AUTOSAVE_FREQUENCY.get();
         if (autosaveFrequency > 0) {
             long interval = autosaveFrequency * 20 * 60;
@@ -124,8 +127,6 @@ public class StackManager extends Manager implements StackingLogic {
             this.autosaveTask = null;
         }
 
-        // PluginDisableEvent normally persists Folia data while region schedulers can still accept tasks.
-        // Keep this fallback for direct onDisable calls and ordinary manager reloads.
         if (!this.dataSavedBeforePluginDisable) {
             ThreadUtils.cancelRegionTasks();
             this.stackingThreads.values().forEach(StackingThread::cancelTasks);
@@ -133,7 +134,6 @@ public class StackManager extends Manager implements StackingLogic {
         }
         this.dataSavedBeforePluginDisable = false;
 
-        // Close and clear StackingThreads
         this.stackingThreads.values().forEach(StackingThread::close);
         this.stackingThreads.clear();
 
@@ -142,10 +142,6 @@ public class StackManager extends Manager implements StackingLogic {
         this.disabledWorldsCache.invalidateAll();
     }
 
-    /**
-     * Persists current stack metadata before Bukkit marks this plugin disabled. This is called from
-     * PluginDisableEvent so Folia's region schedulers can still accept the region-local save tasks.
-     */
     public void prepareForPluginDisable() {
         if (this.dataSavedBeforePluginDisable)
             return;
@@ -531,30 +527,16 @@ public class StackManager extends Manager implements StackingLogic {
         return SettingKey.SPAWNER_STACKING_ENABLED.get();
     }
 
-    /**
-     * Gets a StackingThread for a World
-     *
-     * @param world the World
-     * @return a StackingThread for the World, otherwise null if one doesn't exist
-     */
     @Nullable
     public StackingThread getStackingThread(World world) {
         return this.stackingThreads.get(world.getUID());
     }
 
-    /**
-     * @return a Map of key -> World UUID, value -> StackingThread of all StackingThreads
-     */
     @NotNull
     public Map<UUID, StackingThread> getStackingThreads() {
         return this.stackingThreads;
     }
 
-    /**
-     * Creates a StackingThread for the given World
-     *
-     * @param world to create a StackingThread for
-     */
     public void loadWorld(World world) {
         if (this.isWorldDisabled(world) || this.stackingThreads.containsKey(world.getUID()))
             return;
@@ -562,11 +544,6 @@ public class StackManager extends Manager implements StackingLogic {
         this.stackingThreads.put(world.getUID(), new StackingThread(this.rosePlugin, this, world));
     }
 
-    /**
-     * Removes a World's StackingThread
-     *
-     * @param world to remove the StackingThread of
-     */
     public void unloadWorld(World world) {
         UUID worldUUID = world.getUID();
         StackingThread stackingThread = this.stackingThreads.get(worldUUID);
@@ -576,14 +553,12 @@ public class StackManager extends Manager implements StackingLogic {
             stackingThread.close();
             this.stackingThreads.remove(worldUUID);
         }
+
+        EntityCacheManager entityCacheManager = this.rosePlugin.getManager(EntityCacheManager.class);
+        if (entityCacheManager != null)
+            entityCacheManager.removeWorld(world);
     }
 
-    /**
-     * Schedules per-chunk maintenance tasks (region-local entity cache refresh and orphan rescans) for
-     * every loaded chunk that does not have one yet. Only used on Folia, and intended to be called while
-     * region ticking has not started yet (plugin startup or {@link dev.rosewood.rosestacker.utils.FoliaCompat#markRegionsTicking()}),
-     * or from a chunk load event on the owning region. Idempotent.
-     */
     public void backfillChunkMaintenance() {
         if (!NMSUtil.isFolia())
             return;
@@ -592,45 +567,21 @@ public class StackManager extends Manager implements StackingLogic {
             stackingThread.backfillChunkMaintenance();
     }
 
-    /**
-     * Checks if a given block type is able to be stacked
-     *
-     * @param block The block to check
-     * @return true if the block is stackable, otherwise false
-     */
     public boolean isBlockTypeStackable(Block block) {
         BlockStackSettings stackSettings = this.rosePlugin.getManager(StackSettingManager.class).getBlockStackSettings(block);
         return stackSettings != null && stackSettings.isStackingEnabled();
     }
 
-    /**
-     * Checks if a given entity type for a spawner is able to be stacked
-     *
-     * @param entityType the type to check
-     * @return true if the spawner entity type is stackable, otherwise false
-     */
     public boolean isSpawnerTypeStackable(EntityType entityType) {
         SpawnerStackSettings stackSettings = this.rosePlugin.getManager(StackSettingManager.class).getSpawnerStackSettings(entityType);
         return stackSettings != null && stackSettings.isStackingEnabled();
     }
 
-    /**
-     * Checks if a given spanwer type for a spawner is able to be stacked
-     *
-     * @param spawnerType the type to check
-     * @return true if the spawner entity type is stackable, otherwise false
-     */
     public boolean isSpawnerTypeStackable(SpawnerType spawnerType) {
         SpawnerStackSettings stackSettings = this.rosePlugin.getManager(StackSettingManager.class).getSpawnerStackSettings(spawnerType);
         return stackSettings != null && stackSettings.isStackingEnabled();
     }
 
-    /**
-     * Checks if stacking is disabled in a given World
-     *
-     * @param world the World to check
-     * @return true if stacking is disabled in the World, otherwise false
-     */
     public boolean isWorldDisabled(World world) {
         if (world == null)
             return true;
@@ -660,12 +611,6 @@ public class StackManager extends Manager implements StackingLogic {
         return patterns;
     }
 
-    /**
-     * Checks if stacking is disabled at a given Location
-     *
-     * @param location the Location to check
-     * @return true if stacking is disabled at the location, otherwise false
-     */
     public boolean isAreaDisabled(Location location) {
         World world = location.getWorld();
         if (this.isWorldDisabled(world))
@@ -695,43 +640,22 @@ public class StackManager extends Manager implements StackingLogic {
         fromThread.transferExistingItemStack(entityUUID, stackedItem, toThread);
     }
 
-    /**
-     * Toggles instant entity stacking as temporarily disabled to allow for entity manipulation without
-     * stacks automatically being created.
-     *
-     * @param disabled true to disable, otherwise false to enable
-     */
     public void setEntityStackingTemporarilyDisabled(boolean disabled) {
         this.isEntityStackingTemporarilyDisabled = disabled;
     }
 
-    /**
-     * Toggles entity unstacking as temporarily disabled to allow for entity manipulation without stacks
-     * automatically unstacking.
-     *
-     * @param disabled true to disable, otherwise false to enable
-     */
     public void setEntityUnstackingTemporarilyDisabled(boolean disabled) {
         this.isEntityUnstackingTemporarilyDisabled = disabled;
     }
 
-    /**
-     * @return true if instant entity stacking is temporarily disabled, otherwise false
-     */
     public boolean isEntityStackingTemporarilyDisabled() {
         return this.isEntityStackingTemporarilyDisabled;
     }
 
-    /**
-     * @return true if entity unstacking is temporarily disabled, otherwise false
-     */
     public boolean isEntityUnstackingTemporarilyDisabled() {
         return this.isEntityUnstackingTemporarilyDisabled;
     }
 
-    /**
-     * @return the current entity data storage type for newly created entity stacks
-     */
     public StackedEntityDataStorageType getEntityDataStorageType(EntityType entityType) {
         EntityStackSettings entityStackSettings = this.rosePlugin.getManager(StackSettingManager.class).getEntityStackSettings(entityType);
         if (entityStackSettings != null && entityStackSettings.getStackedEntityDataStorageType() != null)
@@ -739,16 +663,10 @@ public class StackManager extends Manager implements StackingLogic {
         return this.entityDataStorageType;
     }
 
-    /**
-     * @return the lower multikill bound
-     */
     public static MultikillBound getLowerMultikillBound() {
         return lowerMultikillBound;
     }
 
-    /**
-     * @return the upper multikill bound
-     */
     public static MultikillBound getUpperMultikillBound() {
         return upperMultikillBound;
     }

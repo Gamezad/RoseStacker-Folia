@@ -43,7 +43,6 @@ import org.jetbrains.annotations.ApiStatus;
 
 public class EntityStackSettings extends StackSettings {
 
-    // Entity-specific settings
     public static final String CHICKEN_MULTIPLY_EGG_DROPS_BY_STACK_SIZE = "multiply-egg-drops-by-stack-size";
     public static final String CHICKEN_MAX_EGG_STACK_SIZE = "max-egg-stack-size";
     public static final String CREEPER_EXPLODE_KILL_ENTIRE_STACK = "explode-kill-entire-stack";
@@ -56,17 +55,14 @@ public class EntityStackSettings extends StackSettings {
     public static final String SNIFFER_MAX_DIG_DROPS_STACK_SIZE = "max-dig-drops-stack-size";
     public static final String SNOW_GOLEM_FORCE_CUSTOM_NAMED_STACKING = "force-custom-named-stacking";
 
-    // Data pertaining to this EntityType
     private final EntityType entityType;
     private final Class<? extends Entity> entityClass;
     private final EntityTypeData entityTypeData;
     private final Map<Class<?>, Boolean> assignableClassMap;
 
-    // Conditions and settings loaded specifically for this entity type
     private final List<StackConditionEntry<?>> stackConditions;
     private final Map<String, EntitySetting> extraSettings;
 
-    // Settings that apply to every entity
     private final boolean enabled;
     private final String displayName;
     private final int minStackSize;
@@ -119,7 +115,6 @@ public class EntityStackSettings extends StackSettings {
 
         this.setDefaults();
 
-        // Read EntityTypeData
         Gson gson = new Gson();
         boolean isSwimmingMob = jsonObject.get("is_swimming_mob").getAsBoolean();
         boolean isFlyingMob = jsonObject.get("is_flying_mob").getAsBoolean();
@@ -181,40 +176,14 @@ public class EntityStackSettings extends StackSettings {
         this.extraSettings.values().forEach(EntitySetting::setDefaults);
     }
 
-    /**
-     * Tests if one StackedEntity can stack with another
-     *
-     * @param stack1 The first stack
-     * @param stack2 The second stack
-     * @param comparingForUnstack true if the comparison is being made for unstacking, false otherwise
-     * @return true if the two entities can stack into each other, false otherwise
-     */
     public boolean testCanStackWith(StackedEntity stack1, StackedEntity stack2, boolean comparingForUnstack) {
         return this.testCanStackWith(stack1, stack2, comparingForUnstack, false);
     }
 
-    /**
-     * Tests if one StackedEntity can stack with another
-     *
-     * @param stack1 The first stack
-     * @param stack2 The second stack
-     * @param comparingForUnstack true if the comparison is being made for unstacking, false otherwise
-     * @param ignorePositions true if position checks for the entities should be ignored, false otherwise
-     * @return true if the two entities can stack into each other, false otherwise
-     */
     public boolean testCanStackWith(StackedEntity stack1, StackedEntity stack2, boolean comparingForUnstack, boolean ignorePositions) {
         return this.canStackWith(stack1, stack2, comparingForUnstack, ignorePositions) == EntityStackComparisonResult.CAN_STACK;
     }
 
-    /**
-     * Checks if one StackedEntity can stack with another and returns the comparison result
-     *
-     * @param stack1 The first stack
-     * @param stack2 The second stack
-     * @param comparingForUnstack true if the comparison is being made for unstacking, false otherwise
-     * @param ignorePositions true if position checks for the entities should be ignored, false otherwise
-     * @return the comparison result
-     */
     public EntityStackComparisonResult canStackWith(StackedEntity stack1, StackedEntity stack2, boolean comparingForUnstack, boolean ignorePositions) {
         LivingEntity entity1 = stack1.getEntity();
         LivingEntity entity2 = stack2.getEntity();
@@ -288,12 +257,6 @@ public class EntityStackSettings extends StackSettings {
         return SettingKey.ENTITY_DISABLE_ALL_MOB_AI.get();
     }
 
-    /**
-     * Applies special properties to an entity when it stacks
-     *
-     * @param stacking The entity getting stacked into another
-     * @param stack The entity at the top of the result stack
-     */
     public void applyStackProperties(LivingEntity stacking, LivingEntity stack) {
         switch (this.entityType) {
             case CREEPER -> NMSAdapter.getHandler().unigniteCreeper((Creeper) stacking);
@@ -302,12 +265,6 @@ public class EntityStackSettings extends StackSettings {
         SpawnerFlagPersistenceHook.unflagSpawnerSpawned(stacking);
     }
 
-    /**
-     * Applies special properties to an entity when it unstacks
-     *
-     * @param stacked The entity that's still stacked
-     * @param unstacked The unstacked entity
-     */
     public void applyUnstackProperties(LivingEntity stacked, LivingEntity unstacked) {
         if (this.isEntity(Mob.class)) {
             Mob stackedMob = (Mob) stacked;
@@ -321,8 +278,6 @@ public class EntityStackSettings extends StackSettings {
             Animals stackedAnimals = (Animals) stacked;
             Animals unstackedAnimals = (Animals) unstacked;
 
-            // The age determines how long the animal has to wait before it can breed again
-            // Aging counts down until it reaches 0, at which it will stop and is capable of breeding
             stackedAnimals.setAge(unstackedAnimals.getAge());
         }
 
@@ -339,11 +294,6 @@ public class EntityStackSettings extends StackSettings {
             stacked.setFireTicks(unstacked.getFireTicks());
     }
 
-    /**
-     * Applies properties to an entity after being spawned by a spawner
-     *
-     * @param entity The entity being spawned
-     */
     public void applySpawnerSpawnedProperties(LivingEntity entity) {
         SpawnerFlagPersistenceHook.flagSpawnerSpawned(entity);
         PersistentDataUtils.tagSpawnedFromSpawner(entity);
@@ -362,16 +312,10 @@ public class EntityStackSettings extends StackSettings {
             ((Ageable) entity).setAdult();
     }
 
-    /**
-     * @return the EntityType for this EntityStackSettings
-     */
     public EntityType getEntityType() {
         return this.entityType;
     }
 
-    /**
-     * @return the data associated with this stack setting's EntityType
-     */
     public EntityTypeData getEntityTypeData() {
         return this.entityTypeData;
     }

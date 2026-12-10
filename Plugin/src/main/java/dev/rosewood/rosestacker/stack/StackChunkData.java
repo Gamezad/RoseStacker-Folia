@@ -4,9 +4,6 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import org.bukkit.block.Block;
 
-/**
- * Tracks a Chunk's StackedSpawners and StackedBlocks
- */
 public class StackChunkData {
 
     private final Map<Block, StackedSpawner> stackedSpawners;

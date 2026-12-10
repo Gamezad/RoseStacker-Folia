@@ -1,10 +1,5 @@
 package dev.rosewood.rosestacker.stack;
 
-/**
- * An enum to determine if two entities can stack.
- * If they can stack, the result is CAN_STACK.
- * They can't stack if any other result is specified.
- */
 public enum EntityStackComparisonResult {
     CAN_STACK,
     DIFFERENT_ENTITY_TYPES,
@@ -78,5 +73,5 @@ public enum EntityStackComparisonResult {
     HOLDING_ITEMS,
     DASHING,
     HAS_BLOCK,
-//    DIFFERENT_ARCHETYPE
+
 }

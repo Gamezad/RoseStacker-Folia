@@ -35,11 +35,6 @@ public class HologramLine {
         this.dirty = true;
     }
 
-    /**
-     * Checks if the text needs to be updated and marks it as no longer dirty if it does
-     *
-     * @return true if the text needs to be updated, false otherwise
-     */
     public boolean checkDirty() {
         boolean value = this.dirty;
         this.dirty = false;

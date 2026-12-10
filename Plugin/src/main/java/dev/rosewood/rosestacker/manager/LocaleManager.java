@@ -60,13 +60,6 @@ public class LocaleManager extends AbstractLocaleManager {
         throw new IllegalStateException("Missing locale string: " + key);
     }
 
-    /**
-     * Gets a list or single locale message with the given placeholders applied, will return an empty list for no messages
-     *
-     * @param messageKey The key of the message to get
-     * @param stringPlaceholders The placeholders to apply
-     * @return The locale messages with the given placeholders applied
-     */
     public List<String> getLocaleMessages(String messageKey, StringPlaceholders stringPlaceholders) {
         return this.getLocaleStrings(messageKey).stream()
                 .map(message -> HexUtils.colorify(stringPlaceholders.apply(message)))
@@ -88,7 +81,7 @@ public class LocaleManager extends AbstractLocaleManager {
                     JsonArray json = parser.parse(reader).getAsJsonArray();
                     for (JsonElement element : json) {
                         String name = element.getAsJsonObject().get("name").getAsString().replaceAll(Pattern.quote(".json"), "");
-                        if (!name.startsWith("_")) // ignore _all.json and _list.json
+                        if (!name.startsWith("_"))
                             locales.add(name);
                     }
                 }

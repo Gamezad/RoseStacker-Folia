@@ -53,8 +53,10 @@ public class StackedBlock extends Stack<BlockStackSettings> {
     }
 
     public void kickOutGuiViewers() {
-        if (this.stackedBlockGui != null)
+        if (this.stackedBlockGui != null) {
             this.stackedBlockGui.kickOutViewers();
+            this.stackedBlockGui = null;
+        }
     }
 
     public void increaseStackSize(int amount) {
@@ -99,7 +101,7 @@ public class StackedBlock extends Stack<BlockStackSettings> {
             return;
 
         if (!FoliaCompat.canUseBlock(this.block)) {
-            // Folia: block state and the hologram armor stand live in the block's region
+
             if (this.block != null)
                 ThreadUtils.runSync(this.block.getLocation(), this::updateDisplay);
             return;

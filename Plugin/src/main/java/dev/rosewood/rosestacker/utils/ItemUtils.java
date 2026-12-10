@@ -28,6 +28,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -55,7 +56,7 @@ import org.jetbrains.annotations.ApiStatus;
 
 public final class ItemUtils {
 
-    private final static Map<String, ItemStack> skullCache = new HashMap<>();
+    private final static Map<String, ItemStack> skullCache = new ConcurrentHashMap<>();
     private static Field field_SkullMeta_profile;
     private static ItemStack cachedStackingTool;
     private static Boolean modernPlayerItemDamageEvent;
@@ -84,15 +85,9 @@ public final class ItemUtils {
         }
     }
 
-    /**
-     * Drops a List of ItemStacks into a Player's Inventory, with any overflow dropped onto the ground
-     *
-     * @param player The Player to give items to
-     * @param itemStacks The ItemStacks to give
-     */
     public static void dropItemsToPlayer(Player player, Collection<ItemStack> itemStacks) {
         if (!FoliaCompat.canUseEntity(player)) {
-            // Folia: inventory contents and the player position may only be touched by the owning region
+
             ThreadUtils.runSync(player, () -> dropItemsToPlayer(player, itemStacks));
             return;
         }
@@ -133,7 +128,6 @@ public final class ItemUtils {
             }
         }
 
-        // This could decrease the durability more than intended, we'll just have to live with that
         PlayerItemDamageEvent event;
         if (modernPlayerItemDamageEvent) {
             event = new PlayerItemDamageEvent(player, tool, 1, 1);
@@ -145,7 +139,7 @@ public final class ItemUtils {
             return;
 
         damageable.setDamage(damageable.getDamage() + event.getDamage());
-        tool.setItemMeta((ItemMeta) damageable); // Older versions do not have Damageable as implementing ItemMeta, do not remove cast
+        tool.setItemMeta((ItemMeta) damageable);
 
         int maxDamage;
         if (hasGetMaxDamage) {
@@ -157,22 +151,10 @@ public final class ItemUtils {
             player.getInventory().setItemInMainHand(null);
     }
 
-    /**
-     * Check if durbility should be applied based on the unbreaking enchantment
-     *
-     * @param level The level of the unbreaking enchantment
-     * @return True if durability should be applied, otherwise false
-     */
     private static boolean checkUnbreakingChance(int level) {
         return (1.0 / (level + 1)) > StackerUtils.RANDOM.nextDouble();
     }
 
-    /**
-     * Gets a custom player head from a base64 encoded texture
-     *
-     * @param texture The texture to apply to the player head
-     * @return A player head with the custom texture applied
-     */
     public static ItemStack getCustomSkull(String texture) {
         if (skullCache.containsKey(texture))
             return skullCache.get(texture).clone();
@@ -235,14 +217,12 @@ public final class ItemUtils {
 
         itemMeta.setDisplayName(displayString);
 
-        // Set the lore, if defined
         List<String> lore = RoseStacker.getInstance().getManager(LocaleManager.class).getLocaleMessages("stack-item-lore-block", placeholders);
         if (!lore.isEmpty())
             itemMeta.setLore(lore);
 
         itemStack.setItemMeta(itemMeta);
 
-        // Set stack size
         NMSHandler nmsHandler = NMSAdapter.getHandler();
         itemStack = nmsHandler.setItemStackNBT(itemStack, "StackSize", amount);
 
@@ -283,7 +263,6 @@ public final class ItemUtils {
         if (SettingKey.SPAWNER_HIDE_VANILLA_ITEM_LORE.get())
             itemMeta.addItemFlags(VersionUtils.HIDE_ADDITIONAL_TOOLTIP);
 
-        // Set the lore
         LocaleManager localeManager = RoseStacker.getInstance().getManager(LocaleManager.class);
         List<String> globalLore, typeLore;
         if (amount == 1) {
@@ -313,7 +292,7 @@ public final class ItemUtils {
         }
 
         if (!spawnerType.isEmpty()) {
-            // Set the spawned type directly onto the spawner item for hopeful compatibility with other plugins
+
             BlockStateMeta blockStateMeta = (BlockStateMeta) itemMeta;
             CreatureSpawner creatureSpawner = (CreatureSpawner) blockStateMeta.getBlockState();
             CompatibilityAdapter.getCreatureSpawnerHandler().setSpawnedType(creatureSpawner, spawnerType.getOrThrow());
@@ -322,7 +301,6 @@ public final class ItemUtils {
 
         itemStack.setItemMeta(itemMeta);
 
-        // Set stack size
         NMSHandler nmsHandler = NMSAdapter.getHandler();
         itemStack = nmsHandler.setItemStackNBT(itemStack, "StackSize", amount);
 
@@ -348,14 +326,12 @@ public final class ItemUtils {
 
         itemMeta.setDisplayName(displayString);
 
-        // Set the lore, if defined
         List<String> lore = RoseStacker.getInstance().getManager(LocaleManager.class).getLocaleMessages("stack-item-lore-entity", placeholders);
         if (!lore.isEmpty())
             itemMeta.setLore(lore);
 
         itemStack.setItemMeta(itemMeta);
 
-        // Set stack size
         NMSHandler nmsHandler = NMSAdapter.getHandler();
         itemStack = nmsHandler.setItemStackNBT(itemStack, "StackSize", amount);
 
@@ -377,32 +353,24 @@ public final class ItemUtils {
         if (itemStack.getType() != Material.SPAWNER)
             return null;
 
-        // First, check the spawner block state entity type
         ItemMeta itemMeta = itemStack.getItemMeta();
         if (itemMeta instanceof BlockStateMeta blockStateMeta && blockStateMeta.hasBlockState()) {
             CreatureSpawner creatureSpawner = (CreatureSpawner) blockStateMeta.getBlockState();
             return CompatibilityAdapter.getCreatureSpawnerHandler().getSpawnedType(creatureSpawner);
         }
 
-        // Try formats from other plugins/servers
-
-        // Purpur servers
         NMSHandler nmsHandler = NMSAdapter.getHandler();
         String entityTypeName = nmsHandler.getItemStackNBTString(itemStack, "Purpur.mob_type");
 
-        // SilkSpawners
         if (entityTypeName.isEmpty())
             entityTypeName = nmsHandler.getItemStackNBTStringFromCompound(itemStack, "SilkSpawners", "entity");
 
-        // EpicSpawners Pre-v7
         if (entityTypeName.isEmpty())
             entityTypeName = nmsHandler.getItemStackNBTString(itemStack, "type").toUpperCase().replace(' ', '_');
 
-        // EpicSpawners Post-v7
         if (entityTypeName.isEmpty())
             entityTypeName = nmsHandler.getItemStackNBTString(itemStack, "data");
 
-        // MineableSpawners
         if (entityTypeName.isEmpty())
             entityTypeName = nmsHandler.getItemStackNBTString(itemStack, "ms_mob");
 
@@ -415,11 +383,9 @@ public final class ItemUtils {
             } catch (Exception ignored) { }
         }
 
-        // Check if we're allowing name and lore checks
         if (!SettingKey.SPAWNER_ITEM_CHECK_DISPLAY_NAME.get())
             return null;
 
-        // Use the name to determine the type, must be colored
         String name = ChatColor.stripColor(itemMeta.getDisplayName());
         if (!name.equals(itemMeta.getDisplayName())) {
             EntityType entityType = getEntityTypeFromName(name);
@@ -427,7 +393,6 @@ public final class ItemUtils {
                 return entityType;
         }
 
-        // Try the lore
         List<String> lore = itemMeta.getLore();
         if (lore != null) {
             for (String line : lore) {
@@ -493,7 +458,7 @@ public final class ItemUtils {
     }
 
     public static List<ItemStack> getMultipliedItemStacks(Collection<ItemStack> itemStacks, double multiplier, boolean reduce) {
-        List<ItemStack> unstackables = new ArrayList<>(); // Don't multiply unstackable items, those are usually unique
+        List<ItemStack> unstackables = new ArrayList<>();
         List<ItemStack> stackables = new ArrayList<>();
         for (ItemStack itemStack : itemStacks) {
             if (itemStack.getMaxStackSize() == 1) {
@@ -503,12 +468,10 @@ public final class ItemUtils {
             }
         }
 
-        // Reduce and multiply counts
         Map<ItemStack, Integer> counts = reduceItemsByCounts(stackables).entrySet()
                 .stream()
                 .collect(Collectors.toMap(Map.Entry::getKey, entry -> (int) (entry.getValue() * multiplier)));
 
-        // Split items back into normal stacks by their max stack size
         List<ItemStack> items = new ArrayList<>();
         for (Map.Entry<ItemStack, Integer> entry : counts.entrySet()) {
             ItemStack itemStack = entry.getKey();
@@ -522,20 +485,11 @@ public final class ItemUtils {
             }
         }
 
-        // Add the unstackable items back
         items.addAll(unstackables);
 
         return items;
     }
 
-    /**
-     * Creates copies of an ItemStack totalling to the specified amount.
-     * Returns a Collection of ItemStacks with each stack having a max stack size of the ItemStack Material.
-     *
-     * @param itemStack the ItemStack to clone
-     * @param amount the amount of items
-     * @return the cloned items totalling to the specified amount
-     */
     public static Collection<? extends ItemStack> splitItemStack(ItemStack itemStack, int amount) {
         List<ItemStack> items = new ArrayList<>();
         int maxStackSize = itemStack.getMaxStackSize();
@@ -554,25 +508,29 @@ public final class ItemUtils {
         return items;
     }
 
-    /**
-     * Reduces a collection of items of various counts into a single count
-     *
-     * @param items the items
-     * @return the reduced items reduced by counts
-     */
     public static Map<ItemStack, Integer> reduceItemsByCounts(Collection<ItemStack> items) {
         Map<ItemStack, Integer> itemStackAmounts = new HashMap<>();
+        Map<Material, List<ItemStack>> keysByType = new HashMap<>();
         for (ItemStack itemStack : items) {
             if (itemStack == null || itemStack.getType() == Material.AIR)
                 continue;
 
-            Optional<Map.Entry<ItemStack, Integer>> similar = itemStackAmounts.entrySet().stream().filter(x -> x.getKey().isSimilar(itemStack)).findFirst();
-            if (similar.isPresent()) {
-                similar.get().setValue(similar.get().getValue() + itemStack.getAmount());
+            ItemStack match = null;
+            List<ItemStack> typeKeys = keysByType.get(itemStack.getType());
+            if (typeKeys != null)
+                for (ItemStack key : typeKeys)
+                    if (key.isSimilar(itemStack)) {
+                        match = key;
+                        break;
+                    }
+
+            if (match != null) {
+                itemStackAmounts.merge(match, itemStack.getAmount(), Integer::sum);
             } else {
                 ItemStack clone = itemStack.clone();
                 clone.setAmount(1);
                 itemStackAmounts.put(clone, itemStack.getAmount());
+                keysByType.computeIfAbsent(itemStack.getType(), k -> new ArrayList<>()).add(clone);
             }
         }
         return itemStackAmounts;

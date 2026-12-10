@@ -94,7 +94,6 @@ public final class StackConditions {
         ShearedHandler shearedHandler = CompatibilityAdapter.getShearedHandler();
         OldEnumHandler oldEnumHandler = CompatibilityAdapter.getOldEnumHandler();
 
-        // Register base Entity conditions
         register(Entity.class, (stackSettings, stack1, stack2, entity1, entity2, comparingForUnstack, ignorePositions) -> {
             int offset = comparingForUnstack ? -1 : 0;
             if (entity1 == entity2) {
@@ -115,7 +114,7 @@ public final class StackConditions {
                 return EntityStackComparisonResult.MARKED_UNSTACKABLE;
 
             if (SettingKey.ENTITY_DONT_STACK_CUSTOM_NAMED.get() && (entity1.getCustomName() != null || entity2.getCustomName() != null)
-                    && (entity1.getType() != VersionUtils.SNOW_GOLEM || !stackSettings.getSettingValue(EntityStackSettings.SNOW_GOLEM_FORCE_CUSTOM_NAMED_STACKING).getBoolean())) // Force named snow golems to always stack together for infinite snowball lag-prevention reasons
+                    && (entity1.getType() != VersionUtils.SNOW_GOLEM || !stackSettings.getSettingValue(EntityStackSettings.SNOW_GOLEM_FORCE_CUSTOM_NAMED_STACKING).getBoolean()))
                 return EntityStackComparisonResult.CUSTOM_NAMED;
 
             if (!comparingForUnstack && !ignorePositions && !stackSettings.getEntityTypeData().swimmingMob() && !stackSettings.getEntityTypeData().flyingMob()) {
@@ -131,9 +130,8 @@ public final class StackConditions {
                     (!PersistentDataUtils.isSpawnedFromSpawner(entity1) || !PersistentDataUtils.isSpawnedFromSpawner(entity2)))
                 return EntityStackComparisonResult.NOT_SPAWNED_FROM_SPAWNER;
 
-            // Don't stack if being ridden or is riding something
             if (!comparingForUnstack && (!entity1.getPassengers().isEmpty() || !entity2.getPassengers().isEmpty() || entity1.isInsideVehicle() || entity2.isInsideVehicle()))
-                return EntityStackComparisonResult.PART_OF_VEHICLE; // If comparing for unstack and is being ridden or is riding something, don't want to unstack it
+                return EntityStackComparisonResult.PART_OF_VEHICLE;
 
             if (SettingKey.ENTITY_DONT_STACK_IF_INVULNERABLE.get() && (entity1.isInvulnerable() || entity2.isInvulnerable()))
                 return EntityStackComparisonResult.INVULNERABLE;
@@ -141,7 +139,6 @@ public final class StackConditions {
             return EntityStackComparisonResult.CAN_STACK;
         });
 
-        // Register base LivingEntity conditions
         register(LivingEntity.class, (stackSettings, stack1, stack2, entity1, entity2, comparingForUnstack, ignorePositions) -> {
             if (!comparingForUnstack && SettingKey.ENTITY_DONT_STACK_IF_LEASHED.get() && (NMS_HANDLER.isLeashed(entity1) || NMS_HANDLER.isLeashed(entity2)))
                 return EntityStackComparisonResult.LEASHED;
@@ -180,7 +177,6 @@ public final class StackConditions {
             return EntityStackComparisonResult.CAN_STACK;
         });
 
-        // Register settings for all entities
         registerConfig(LivingEntity.class, "different-custom-name", false, EntityStackComparisonResult.DIFFERENT_CUSTOM_NAME, (entity1, entity2) -> {
             if (NMSUtil.isPaper()) {
                 return !Objects.equals(entity1.customName(), entity2.customName());
@@ -189,7 +185,6 @@ public final class StackConditions {
             }
         });
 
-        // Register conditions for specific interfaces
         registerConfig(Colorable.class, "different-color", false, EntityStackComparisonResult.DIFFERENT_COLORS, (entity1, entity2) -> entity1.getColor() != entity2.getColor());
         registerConfig(Sittable.class, "sitting", false, EntityStackComparisonResult.SITTING, (entity1, entity2) -> entity1.isSitting() || entity2.isSitting());
         registerConfig(Tameable.class, "tamed", false, EntityStackComparisonResult.TAMED, (entity1, entity2) -> entity1.isTamed() || entity2.isTamed());
@@ -214,23 +209,20 @@ public final class StackConditions {
         registerConfig(Raider.class, "patrol-leader", false, EntityStackComparisonResult.PATROL_LEADER, (entity1, entity2) -> entity1.isPatrolLeader() || entity2.isPatrolLeader());
         registerConfig(Merchant.class, "trading", false, EntityStackComparisonResult.TRADING, (entity1, entity2) -> entity1.isTrading() || entity2.isTrading());
 
-        // Register conditions for specific entities
         int versionNumber = NMSUtil.getVersionNumber();
         int minorVersionNumber = NMSUtil.getMinorVersionNumber();
         if (versionNumber > 26 || (versionNumber == 26 && minorVersionNumber >= 2)) {
             registerConfig(MagmaCube.class, "different-size", true, EntityStackComparisonResult.DIFFERENT_SIZES, (entity1, entity2) -> entity1.getSize() != entity2.getSize());
             registerConfig(SulfurCube.class, "different-size", true, EntityStackComparisonResult.DIFFERENT_SIZES, (entity1, entity2) -> entity1.getSize() != entity2.getSize());
             registerConfig(SulfurCube.class, "has-block", true, EntityStackComparisonResult.HAS_BLOCK, (entity1, entity2) -> !entity1.getEquipment().getItem(EquipmentSlot.BODY).isEmpty() || !entity2.getEquipment().getItem(EquipmentSlot.BODY).isEmpty());
-//            if (NMSUtil.isPaper()) { // TODO: Doesn't seem to be implemented yet
-//                registerConfig(SulfurCube.class, "different-archetype", true, EntityStackComparisonResult.DIFFERENT_ARCHETYPE, (entity1, entity2) -> entity1.getAr() != entity2.getSize());
-//            }
+
         }
 
         if (versionNumber > 21 || (versionNumber == 21 && minorVersionNumber >= 11)) {
             registerConfig(ZombieNautilus.class, "different-type", false, EntityStackComparisonResult.DIFFERENT_TYPES, (entity1, entity2) -> entity1.getVariant() != entity2.getVariant());
         }
 
-        if ((versionNumber > 21 || (versionNumber == 21 && minorVersionNumber >= 9)) && NMSUtil.isPaper()) { // API methods are different on Spigot, ignore them
+        if ((versionNumber > 21 || (versionNumber == 21 && minorVersionNumber >= 9)) && NMSUtil.isPaper()) {
             registerConfig(CopperGolem.class, "different-oxidization", false, EntityStackComparisonResult.DIFFERENT_WEATHERING, (entity1, entity2) -> entity1.getWeatheringState() != entity2.getWeatheringState());
             registerConfig(CopperGolem.class, "different-weathering", false, EntityStackComparisonResult.DIFFERENT_OXIDIZATION, (entity1, entity2) -> entity1.getOxidizing() == Oxidizing.waxed() ^ entity2.getOxidizing() == Oxidizing.waxed());
         }
@@ -239,7 +231,6 @@ public final class StackConditions {
             registerConfig(Chicken.class, "different-types", false, EntityStackComparisonResult.DIFFERENT_TYPES, (entity1, entity2) -> entity1.getVariant() != entity2.getVariant());
             registerConfig(Pig.class, "different-types", false, EntityStackComparisonResult.DIFFERENT_TYPES, (entity1, entity2) -> entity1.getVariant() != entity2.getVariant());
 
-            // Due to commodore rewrites we have to do some shenanigans here
             try {
                 @SuppressWarnings("unchecked")
                 Class<? extends Animals> cowClass = (Class<? extends Animals>) Class.forName("org,bukkit,entity,Cow".replace(",", "."));
@@ -266,31 +257,29 @@ public final class StackConditions {
         }
 
         if (versionNumber > 20 || (versionNumber == 20 && minorVersionNumber >= 5)) {
-            // Armadillo, Bogged, Breeze, only Bogged has API as of 17/August/2024
+
             registerConfig(Bogged.class, "sheared", false, EntityStackComparisonResult.SHEARED, (entity1, entity2) -> shearedHandler.isSheared(entity1) || shearedHandler.isSheared(entity2));
         }
 
         if (versionNumber >= 19) {
-            // Allay, Frog, Goat (extras), Tadpole, Warden
+
             registerConfig(Allay.class, "holding-items", false, EntityStackComparisonResult.HOLDING_ITEMS, (entity1, entity2) -> !entity1.getInventory().isEmpty() || !entity2.getInventory().isEmpty());
             registerConfig(Frog.class, "different-type", false, EntityStackComparisonResult.DIFFERENT_TYPES, (entity1, entity2) -> entity1.getVariant() != entity2.getVariant());
             registerConfig(Goat.class, "different-horns", false, EntityStackComparisonResult.DIFFERENT_HORNS, (entity1, entity2) -> entity1.hasLeftHorn() != entity2.hasLeftHorn() || entity1.hasRightHorn() != entity2.hasRightHorn());
 
-            // 1.19.3+
             if (NMSAdapter.getHandler().supportsEmptySpawners()) {
                 registerConfig(Camel.class, "dashing", false, EntityStackComparisonResult.DASHING, (entity1, entity2) -> entity1.isDashing() || entity2.isDashing());
             }
         }
 
         if (versionNumber >= 17) {
-            // Axolotl, Glow Squid, Goat
+
             registerConfig(Axolotl.class, "different-color", false, EntityStackComparisonResult.DIFFERENT_COLORS, (entity1, entity2) -> entity1.getVariant() != entity2.getVariant());
             registerConfig(Axolotl.class, "playing-dead", false, EntityStackComparisonResult.PLAYING_DEAD, (entity1, entity2) -> entity1.isPlayingDead() || entity2.isPlayingDead());
             registerConfig(GlowSquid.class, "dark", false, EntityStackComparisonResult.BRAVO_SIX_GOING_DARK, (entity1, entity2) -> entity1.getDarkTicksRemaining() > 0 || entity2.getDarkTicksRemaining() > 0);
             registerConfig(Goat.class, "screaming", false, EntityStackComparisonResult.SCREAMING, (entity1, entity2) -> entity1.isScreaming() || entity2.isScreaming());
         }
 
-        // Everything else
         registerConfig(Bat.class, "sleeping", false, EntityStackComparisonResult.SLEEPING, (entity1, entity2) -> !entity1.isAwake() || !entity2.isAwake());
         registerConfig(Bee.class, "angry", false, EntityStackComparisonResult.ANGRY, (entity1, entity2) -> entity1.getAnger() > 0 || entity2.getAnger() > 0);
         registerConfig(Bee.class, "has-hive", false, EntityStackComparisonResult.HAS_HIVE, (entity1, entity2) -> entity1.getHive() != null || entity2.getHive() != null);

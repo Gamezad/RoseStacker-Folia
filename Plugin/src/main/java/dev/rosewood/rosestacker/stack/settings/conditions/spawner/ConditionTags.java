@@ -50,10 +50,8 @@ public final class ConditionTags {
         registerTag("on-ground", OnGroundConditionTag.class, OnGroundConditionTag::new, "Spawn area must have a ground block to spawn on");
         registerTag("skylight-access", SkylightAccessConditionTag.class, SkylightAccessConditionTag::new, "Spawn area must have skylight access");
 
-        // Tag for when all conditions were met, but no entities were able to spawn
         registerTag("none", NoneConditionTag.class, NoneConditionTag::new, null);
 
-        // Tag for when only spawners placed by players can spawn mobs
         registerTag("not-player-placed", NotPlayerPlacedConditionTag.class, NotPlayerPlacedConditionTag::new, null);
     }
 
@@ -81,12 +79,6 @@ public final class ConditionTags {
         return CLASS_TO_PREFIX_MAP.get(tagClass);
     }
 
-    /**
-     * Gets the error message to be displayed in the spawner GUI
-     *
-     * @param localeManager The LocaleManager instance
-     * @return A lore line to be displayed in the spawner GUI
-     */
     public static String getErrorMessage(Class<? extends ConditionTag> tagClass, LocaleManager localeManager) {
         String prefix = ConditionTags.getPrefix(tagClass);
         return localeManager.getLocaleMessage("spawner-condition-invalid",

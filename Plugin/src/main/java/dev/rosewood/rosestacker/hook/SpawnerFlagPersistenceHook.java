@@ -22,9 +22,6 @@ public class SpawnerFlagPersistenceHook {
     private static Boolean roseLootEnabled;
     private static boolean displayedMcMMOMessage;
 
-    /**
-     * @return true if mcMMO is enabled, false otherwise
-     */
     public static boolean mcMMOEnabled() {
         if (mcMMOEnabled != null)
             return mcMMOEnabled;
@@ -45,29 +42,18 @@ public class SpawnerFlagPersistenceHook {
         return mcMMOEnabled;
     }
 
-    /**
-     * @return true if Jobs is enabled, false otherwise
-     */
     public static boolean jobsEnabled() {
         if (jobsEnabled != null)
             return jobsEnabled;
         return jobsEnabled = Bukkit.getPluginManager().getPlugin("Jobs") != null;
     }
 
-    /**
-     * @return true if RoseLoot is enabled, false otherwise
-     */
     public static boolean roseLootEnabled() {
         if (roseLootEnabled != null)
             return roseLootEnabled;
         return roseLootEnabled = Bukkit.getPluginManager().getPlugin("RoseLoot") != null;
     }
 
-    /**
-     * Flags a LivingEntity as having been spawned from a spawner
-     *
-     * @param entity The LivingEntity to flag
-     */
     public static void flagSpawnerSpawned(LivingEntity entity) {
         if (!SettingKey.MISC_SPAWNER_PERSISTENT_COMPATIBILITY.get())
             return;
@@ -95,11 +81,6 @@ public class SpawnerFlagPersistenceHook {
             JobsMobSpawner.removeSpawnerMeta(entity);
     }
 
-    /**
-     * Set's the LivingEntity's spawner persistence state if it was spawned from a spawner
-     *
-     * @param entity The entity to set the persistence state of
-     */
     public static void setPersistence(LivingEntity entity) {
         if (!PersistentDataUtils.isSpawnedFromSpawner(entity))
             return;

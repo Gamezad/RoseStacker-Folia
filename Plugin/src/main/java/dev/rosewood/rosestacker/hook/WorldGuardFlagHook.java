@@ -14,16 +14,10 @@ import dev.rosewood.rosestacker.config.SettingKey;
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
 
-/**
- * Wrapper class to fix the Flag class trying to load without WorldGuard installed
- */
 public class WorldGuardFlagHook {
 
     private static StateFlag flag;
 
-    /**
-     * UNCHECKED! Call {@link WorldGuardHook#registerFlag}
-     */
     public static void registerFlag() {
         if (!SettingKey.MISC_WORLDGUARD_REGION.get())
             return;
@@ -31,8 +25,7 @@ public class WorldGuardFlagHook {
         FlagRegistry registry = WorldGuard.getInstance().getFlagRegistry();
         Flag<?> existingFlag = registry.get("rosestacker");
         if (existingFlag instanceof StateFlag stateFlag) {
-            // WorldGuard keeps custom flags globally after the registering plugin is unloaded.
-            // Reuse the existing object so PlugMan reloads do not fail with a duplicate-name error.
+
             flag = stateFlag;
             return;
         }
@@ -52,11 +45,6 @@ public class WorldGuardFlagHook {
         }
     }
 
-    /**
-     * UNCHECKED! Call {@link WorldGuardHook#testLocation}
-     *
-     * @param location The Location to test
-     */
     public static boolean testLocation(Location location) {
         if (!SettingKey.MISC_WORLDGUARD_REGION.get() || flag == null)
             return true;
@@ -65,13 +53,6 @@ public class WorldGuardFlagHook {
         return regionQuery.testState(BukkitAdapter.adapt(location), null, flag);
     }
 
-    /**
-     * UNCHECKED! Call {@link WorldGuardHook#testCanDropExperience}
-     *
-     * @param player The player that is causing the experience to drop, nullable
-     * @param location The location the experience is dropping at
-     * @return true if the Location is flagged to allow dropping experience, false otherwise
-     */
     public static boolean testCanDropExperience(Player player, Location location) {
         return testFlag(player, location, Flags.EXP_DROPS);
     }

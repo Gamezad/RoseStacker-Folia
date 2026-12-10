@@ -6,9 +6,6 @@ import dev.frankheijden.insights.api.objects.wrappers.ScanObject;
 import dev.frankheijden.insights.api.utils.ChunkUtils;
 import org.bukkit.block.Block;
 
-/**
- * Wrapper class to fix classes trying to load without Insights installed
- */
 public class InsightsHook {
 
     public static void modifyBlockAmount(Block block, int amount) {

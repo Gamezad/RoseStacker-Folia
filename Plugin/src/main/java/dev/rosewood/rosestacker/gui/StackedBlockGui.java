@@ -54,17 +54,12 @@ public class StackedBlockGui {
         this.guiContainer = null;
     }
 
-    /**
-     * Opens the GUI for a player
-     *
-     * @param player The player to open the GUI for
-     */
     public void openFor(Player player) {
         if (this.isInvalid())
             this.buildGui();
 
         this.guiContainer.openFor(player);
-        // TODO: Add support for switching the currently viewed page directly to GuiFramework instead, this works for now
+
         FrameworkView view = (FrameworkView) this.guiContainer.getCurrentViewers().get(player.getUniqueId());
         if (view != null) {
             view.setViewingPage(view.getViewingScreen().getMaximumPageNumber() - 1);
@@ -72,9 +67,6 @@ public class StackedBlockGui {
         }
     }
 
-    /**
-     * Builds the GUI from scratch
-     */
     private void buildGui() {
         this.stackType = this.stackedBlock.getBlock().getType();
         this.guiContainer = GuiFactory.createContainer().preventItemDropping(true);
@@ -176,31 +168,18 @@ public class StackedBlockGui {
         this.guiFramework.getGuiManager().registerGui(this.guiContainer);
     }
 
-    /**
-     * Forcefully closes the GUI for all viewers
-     */
     public void kickOutViewers() {
         if (this.guiContainer != null)
             this.guiContainer.closeViewers();
     }
 
-    /**
-     * @return true if this GUI has any viewers, false otherwise
-     */
     public boolean hasViewers() {
         return this.guiContainer != null;
     }
 
-    /**
-     * Updates the StackedBlock with the changed item contents
-     *
-     * @param player The Player that finalized the change
-     * @param items The Items that are inside the StackedBlock
-     */
     private void updateStackedBlock(Player player, List<ItemStack> items) {
         StackManager stackManager = this.rosePlugin.getManager(StackManager.class);
 
-        // No longer any players viewing
         this.guiContainer = null;
 
         int newStackSize = items.stream()
@@ -234,7 +213,7 @@ public class StackedBlockGui {
             BlockUnstackEvent blockUnstackEvent = new BlockUnstackEvent(player, this.stackedBlock, -difference);
             Bukkit.getPluginManager().callEvent(blockUnstackEvent);
             if (blockUnstackEvent.isCancelled()) {
-                // Inventory changes must run on the player's region (Folia)
+
                 ThreadUtils.runOnPrimary(player, () -> this.takeFromPlayer(player, -difference));
                 return;
             }
@@ -247,7 +226,6 @@ public class StackedBlockGui {
         if (newStackSize < 0)
             newStackSize = 0;
 
-        // Block mutations must run on the region that owns the block (Folia)
         final int finalNewStackSize = newStackSize;
         Block block = this.stackedBlock.getBlock();
         ThreadUtils.runOnPrimary(block.getLocation(), () -> {
@@ -262,12 +240,6 @@ public class StackedBlockGui {
         });
     }
 
-    /**
-     * Takes away items from a Player
-     *
-     * @param player The Player to take items from
-     * @param amount The number of items to take
-     */
     private void takeFromPlayer(Player player, int amount) {
         PlayerInventory playerInventory = player.getInventory();
         ItemStack[] contents = playerInventory.getContents();
@@ -287,16 +259,9 @@ public class StackedBlockGui {
         playerInventory.setContents(contents);
     }
 
-    /**
-     * Destroys the StackedBlock and drops all its items either onto the ground or a player inventory
-     *
-     * @param player The Player that destroyed the stack
-     */
     private void destroyStackedBlock(Player player) {
         this.kickOutViewers();
 
-        // It's possible we already destroyed the entire stacked block by the time we got here due to kicking out viewers being able to
-        // decrease the stack size, just bail early if that's the case
         if (this.stackedBlock.getStackSize() == 0)
             return;
 
@@ -330,9 +295,6 @@ public class StackedBlockGui {
         });
     }
 
-    /**
-     * @return true if the GUI needs to be rebuilt, false otherwise
-     */
     private boolean isInvalid() {
         return this.guiContainer == null || !this.guiFramework.getGuiManager().getActiveGuis().contains(this.guiContainer);
     }

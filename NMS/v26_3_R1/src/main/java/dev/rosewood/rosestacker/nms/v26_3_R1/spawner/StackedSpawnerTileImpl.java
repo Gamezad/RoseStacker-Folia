@@ -35,6 +35,9 @@ public class StackedSpawnerTileImpl extends BaseSpawner implements StackedSpawne
     private boolean playersNearby;
     private int playersTimeSinceLastCheck;
     private boolean checkedInitialConditions;
+    private SpawnerType cachedSpawnerType;
+    private Object cachedSpawnerPotentials;
+    private Object cachedSpawnerSpawnData;
 
     public StackedSpawnerTileImpl(BaseSpawner old, SpawnerBlockEntity blockEntity, StackedSpawner stackedSpawner) {
         this.blockEntity = blockEntity;
@@ -46,7 +49,7 @@ public class StackedSpawnerTileImpl extends BaseSpawner implements StackedSpawne
 
     @Override
     public void serverTick(ServerLevel level, BlockPos blockPos) {
-        // Only tick the spawner if a player is nearby
+
         this.playersTimeSinceLastCheck = (this.playersTimeSinceLastCheck + 1) % SettingKey.SPAWNER_PLAYER_CHECK_FREQUENCY.get();
         if (this.playersTimeSinceLastCheck == 0)
             this.playersNearby = this.isSpawnerNearPlayer(level, blockPos);
@@ -61,7 +64,6 @@ public class StackedSpawnerTileImpl extends BaseSpawner implements StackedSpawne
 
         SpawnerStackSettings stackSettings = this.stackedSpawner.getStackSettings();
 
-        // Handle redstone deactivation if enabled
         if (SettingKey.SPAWNER_DEACTIVATE_WHEN_POWERED.get()) {
             if (this.redstoneTimeSinceLastCheck == 0) {
                 boolean hasSignal = level.hasNeighborSignal(this.blockPos);
@@ -82,20 +84,16 @@ public class StackedSpawnerTileImpl extends BaseSpawner implements StackedSpawne
             this.redstoneTimeSinceLastCheck = (this.redstoneTimeSinceLastCheck + 1) % SettingKey.SPAWNER_POWERED_CHECK_FREQUENCY.get();
         }
 
-        // Count down spawn timer unless we are ready to spawn
         if (this.spawnDelay > 0) {
             this.spawnDelay--;
             return;
         }
 
-        // Reset spawn delay
         this.spawnDelay = level.getRandom().nextInt(this.maxSpawnDelay - this.minSpawnDelay + 1) + this.minSpawnDelay;
         this.updateTile();
 
-        // Execute spawning method
         this.trySpawns(false);
 
-        // Randomize spawn potentials
         this.spawnPotentials.getRandom(level.getRandom()).ifPresent(x -> this.nextSpawnData = x);
     }
 
@@ -110,7 +108,7 @@ public class StackedSpawnerTileImpl extends BaseSpawner implements StackedSpawne
                 }
             }
         } catch (Exception e) {
-            e.printStackTrace();
+            dev.rosewood.rosestacker.RoseStacker.getInstance().getLogger().log(java.util.logging.Level.WARNING, "An error occurred in the RoseStacker NMS handler", e);
         }
     }
 
@@ -157,6 +155,19 @@ public class StackedSpawnerTileImpl extends BaseSpawner implements StackedSpawne
 
     @Override
     public SpawnerType getSpawnerType() {
+        Object potentialsProbe = this.spawnPotentials;
+        Object spawnDataProbe = this.nextSpawnData;
+        if (this.cachedSpawnerType != null && this.cachedSpawnerPotentials == potentialsProbe && this.cachedSpawnerSpawnData == spawnDataProbe)
+            return this.cachedSpawnerType;
+
+        SpawnerType spawnerType = this.computeSpawnerType();
+        this.cachedSpawnerType = spawnerType;
+        this.cachedSpawnerPotentials = potentialsProbe;
+        this.cachedSpawnerSpawnData = spawnDataProbe;
+        return spawnerType;
+    }
+
+    private SpawnerType computeSpawnerType() {
         if (this.spawnPotentials.isEmpty()) {
             if (this.nextSpawnData == null)
                 return SpawnerType.empty();

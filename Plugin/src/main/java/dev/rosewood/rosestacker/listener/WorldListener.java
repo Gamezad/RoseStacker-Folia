@@ -28,11 +28,6 @@ public class WorldListener implements Listener {
         this.stackManager = rosePlugin.getManager(StackManager.class);
     }
 
-    /**
-     * 1.17 loads entities async and is handled in {@link EntitiesLoadListener} instead
-     *
-     * @param event The ChunkLoadEvent
-     */
     @EventHandler
     public void onChunkLoad(ChunkLoadEvent event) {
         if (this.stackManager.isWorldDisabled(event.getWorld()))
@@ -40,26 +35,24 @@ public class WorldListener implements Listener {
 
         StackingThread stackingThread = this.stackManager.getStackingThread(event.getWorld());
 
-        // Folia: start the region-local maintenance task (entity cache refresh + orphan rescan) for this chunk
         if (stackingThread != null)
             stackingThread.onChunkLoaded(event.getChunk());
 
         Chunk chunk = event.getChunk();
         if (event.isNewChunk()) {
-            // Stack new entities
+
             if (NMSUtil.getVersionNumber() < 17 && this.stackManager.isEntityStackingEnabled())
                 for (Entity entity : chunk.getEntities())
                     if (entity instanceof LivingEntity)
                         this.stackManager.createEntityStack((LivingEntity) entity, true);
 
-            // Stack new spawners
             if (this.stackManager.isSpawnerStackingEnabled())
                 for (BlockState tileEntity : chunk.getTileEntities())
                     if (tileEntity instanceof CreatureSpawner)
                         this.stackManager.createSpawnerStack(tileEntity.getBlock(), 1, false);
         } else {
             if (NMSUtil.getVersionNumber() < 17) {
-                // Make sure AI is disabled if it's marked
+
                 Entity[] entities = chunk.getEntities();
                 for (Entity entity : entities)
                     if (entity instanceof LivingEntity)
@@ -74,7 +67,7 @@ public class WorldListener implements Listener {
 
     @EventHandler
     public void onChunkUnload(ChunkUnloadEvent event) {
-        // Folia: cancel the chunk's maintenance task first; everything below runs on the owning region
+
         StackingThread stackingThread = this.stackManager.getStackingThread(event.getWorld());
         if (stackingThread != null)
             stackingThread.onChunkUnloaded(event.getChunk());

@@ -75,11 +75,6 @@ public class StackingThread implements StackingLogic, AutoCloseable {
 
     private final static String NEW_METADATA = "RS_new";
 
-    /**
-     * How often (in ticks) each loaded chunk's maintenance task runs on Folia. Matches the previous
-     * full-world entity cache refresh rate; the orphan rescan divides this by
-     * {@link SettingKey#ENTITY_RESCAN_FREQUENCY}.
-     */
     private final static long CHUNK_MAINTENANCE_INTERVAL = 60L;
     private final static double ITEM_MERGE_INDEX_BUCKET_SIZE = 4.0;
     private final static int FOLIA_ITEM_STACK_BATCH_SIZE = 2048;
@@ -124,8 +119,8 @@ public class StackingThread implements StackingLogic, AutoCloseable {
     private volatile boolean updatingNametags;
     private volatile boolean updatingHolograms;
     private volatile boolean unstackingEntities;
-    private Iterator<StackedItem> foliaItemStackIterator;
-    private Iterator<StackedItem> foliaItemNametagIterator;
+    private volatile Iterator<StackedItem> foliaItemStackIterator;
+    private volatile Iterator<StackedItem> foliaItemNametagIterator;
 
     public StackingThread(RosePlugin rosePlugin, StackManager stackManager, World targetWorld) {
         this.rosePlugin = rosePlugin;
@@ -148,7 +143,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
                 this.entityUnstackTask = rosePlugin.getScheduler().runTaskTimerAsync(this::unstackEntities, 5L, unstackFrequency);
 
             long cleanupFrequency = SettingKey.ENTITY_RESCAN_FREQUENCY.get();
-            // On Folia the world-wide scan is replaced by region-local per-chunk maintenance tasks
+
             if (cleanupFrequency > 0 && !FoliaCompat.isFolia())
                 this.entityCleanupTask = rosePlugin.getScheduler().runTaskTimer(this::cleanupOrphanedEntities, 5L, cleanupFrequency);
         }
@@ -181,10 +176,6 @@ public class StackingThread implements StackingLogic, AutoCloseable {
 
         NMSAdapter.getHandler().hijackRandomSource(targetWorld);
 
-        // Load chunk data for all stacks in the world and start per-chunk maintenance.
-        // On Folia, world-wide entity access is only safe before region threads begin ticking (plugin
-        // startup). If regions are already ticking (e.g. a world loaded at runtime), the scan is skipped
-        // and chunk load events plus StackManager#backfillChunkMaintenance cover every chunk instead.
         if (FoliaCompat.isFolia() && FoliaCompat.isRegionsTicking()) {
             this.rosePlugin.getLogger().info("Folia: initial scan of world '" + targetWorld.getName() + "' deferred to chunk load events");
         } else {
@@ -199,7 +190,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
 
                 this.targetWorld.getLivingEntities().forEach(PersistentDataUtils::applyDisabledAi);
             } catch (Exception e) {
-                // Folia rejected cross-region world access; chunk events will cover the world instead
+
                 this.rosePlugin.getLogger().warning("Folia: could not fully scan world '" + targetWorld.getName() + "' (" + e.getMessage() + "), falling back to chunk load events");
             }
         }
@@ -234,11 +225,6 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         }
     }
 
-    /**
-     * Folia variant of {@link #stackEntities()}. The driver stays async (it only walks plugin-side
-     * maps), but every per-stack operation is executed on the region that owns the stack's entity so
-     * entity state is only ever touched by its owning region.
-     */
     private void stackEntitiesFolia() {
         if (this.stackingEntities)
             return;
@@ -268,13 +254,6 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         }
     }
 
-    /**
-     * Runs the task immediately when the current thread already owns the entity's region, otherwise
-     * schedules it onto the owning region. Folia only.
-     *
-     * @param entity the entity the task will touch
-     * @param task   the task to run
-     */
     private void runOnEntityRegion(Entity entity, Runnable task) {
         if (FoliaCompat.canUseEntity(entity)) {
             task.run();
@@ -283,9 +262,6 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         }
     }
 
-    /**
-     * Runs a Folia entity task after a small delay, so a large batch is distributed over multiple region ticks.
-     */
     private void runOnEntityRegionLater(Entity entity, Runnable task, long delay) {
         if (FoliaCompat.canUseEntity(entity)) {
             task.run();
@@ -294,15 +270,6 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         }
     }
 
-    /**
-     * Line of sight check that survives cross-region raycasts on Folia. If the raycast crosses into a
-     * region this thread does not own the world read fails, in which case the entities are conservatively
-     * treated as not being in line of sight. Never throws.
-     *
-     * @param entity      the entity looking
-     * @param otherEntity the entity being looked at
-     * @return true if there is line of sight (or the check is unavailable, falling back to false)
-     */
     private boolean hasLineOfSightSafe(LivingEntity entity, Entity otherEntity) {
         try {
             return EntityUtils.hasLineOfSight(entity, otherEntity, 0.75, false);
@@ -333,9 +300,6 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         }
     }
 
-    /**
-     * Folia variant of {@link #unstackEntities()}, deferring each stack to its owning region
-     */
     private void unstackEntitiesFolia() {
         if (this.unstackingEntities)
             return;
@@ -365,7 +329,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
             return;
 
         if (!FoliaCompat.canUseEntity(entity)) {
-            // Folia: entity state may only be touched by the owning region
+
             this.runOnEntityRegion(entity, () -> this.tryUnstackEntity(stackedEntity));
             return;
         }
@@ -399,12 +363,6 @@ public class StackingThread implements StackingLogic, AutoCloseable {
             this.processOrphanedEntity(entity);
     }
 
-    /**
-     * Applies the orphaned-entity rescan logic to a single entity. On Folia this must run on the region
-     * that owns the entity (see the per-chunk maintenance task), elsewhere it runs from the world-wide scan.
-     *
-     * @param entity the entity to check
-     */
     private void processOrphanedEntity(Entity entity) {
         if (this.isRemoved(entity))
             return;
@@ -453,9 +411,6 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         }
     }
 
-    /**
-     * Folia variant of {@link #stackItems()}, deferring each item stack to its owning region
-     */
     private void stackItemsFolia() {
         if (this.stackingItems)
             return;
@@ -477,9 +432,6 @@ public class StackingThread implements StackingLogic, AutoCloseable {
             return;
         }
 
-        // Walk the live concurrent map over multiple passes instead of copying/scanning all entries on
-        // every pass. Stagger region tasks over the configured interval and keep each stack marked in-flight
-        // until its callback completes, preventing duplicate batches from building up on a slow region.
         Iterator<StackedItem> iterator = this.foliaItemStackIterator;
         if (iterator == null || !iterator.hasNext())
             iterator = this.stackedItems.values().iterator();
@@ -540,7 +492,6 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         if (players.isEmpty())
             return;
 
-        // Handle dynamic stack tags
         NMSHandler nmsHandler = NMSAdapter.getHandler();
 
         this.updatingNametags = true;
@@ -570,7 +521,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
                 if (this.dynamicEntityTags) {
                     for (LivingEntity entity : entities) {
                         double distanceSqrd;
-                        try { // The locations can end up comparing cross-world if the player/entity switches worlds mid-loop due to being async
+                        try {
                             distanceSqrd = player.getLocation().distanceSquared(entity.getLocation());
                         } catch (Exception e) {
                             continue;
@@ -587,7 +538,6 @@ public class StackingThread implements StackingLogic, AutoCloseable {
                         if (stackedEntity != null)
                             nmsHandler.updateEntityNameTagForPlayer(player, entity, stackedEntity.getDisplayName(), stackedEntity.isDisplayNameVisible() && visible);
 
-                        // Spawn particles for holding the stacking tool
                         if (visible && displayStackingToolParticles) {
                             Location location = entity.getLocation().add(0, entity.getEyeHeight(true) + 0.75, 0);
                             DustOptions dustOptions;
@@ -607,7 +557,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
                             continue;
 
                         double distanceSqrd;
-                        try { // The locations can end up comparing cross-world if the player/entity switches worlds mid-loop due to being async
+                        try {
                             distanceSqrd = player.getLocation().distanceSquared(item.getLocation());
                         } catch (Exception e) {
                             continue;
@@ -629,12 +579,6 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         }
     }
 
-    /**
-     * Folia variant of {@link #processNametags()}. Each stack's nametag work is executed on the region
-     * that owns its entity, and player positions/inventories are read from {@link PlayerCacheManager}
-     * snapshots (which are updated on each player's own region) so no other region's state is ever read.
-     * Line-of-sight raycasts may cross regions and fall back to "visible" if the world can't be read.
-     */
     private void processNametagsFolia() {
         if (this.updatingNametags)
             return;
@@ -658,6 +602,9 @@ public class StackingThread implements StackingLogic, AutoCloseable {
                     if (livingEntity == null)
                         continue;
 
+                    if (!this.isEntityNearAnyPlayer(stackedEntity, snapshots))
+                        continue;
+
                     this.runOnEntityRegion(livingEntity, () -> this.updateStackedEntityNametag(stackedEntity, snapshots));
                 }
             }
@@ -667,6 +614,27 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         } finally {
             this.updatingNametags = false;
         }
+    }
+
+    private boolean isEntityNearAnyPlayer(StackedEntity stackedEntity, List<PlayerCacheManager.PlayerSnapshot> snapshots) {
+        double x = stackedEntity.getLastKnownX();
+        double y = stackedEntity.getLastKnownY();
+        double z = stackedEntity.getLastKnownZ();
+        if (x == 0 && y == 0 && z == 0)
+            return true;
+
+        String worldName = this.targetWorld.getName();
+        for (PlayerCacheManager.PlayerSnapshot snapshot : snapshots) {
+            if (!worldName.equals(snapshot.getWorldName()))
+                continue;
+
+            double dx = snapshot.getX() - x;
+            double dy = snapshot.getY() - y;
+            double dz = snapshot.getZ() - z;
+            if (dx * dx + dy * dy + dz * dz <= StackerUtils.ASSUMED_ENTITY_VISIBILITY_RANGE)
+                return true;
+        }
+        return false;
     }
 
     private void processItemNametagBatch(List<PlayerCacheManager.PlayerSnapshot> snapshots) {
@@ -775,11 +743,10 @@ public class StackingThread implements StackingLogic, AutoCloseable {
                 try {
                     visible &= EntityUtils.hasLineOfSight(player, entity, 0.75, true);
                 } catch (Throwable e) {
-                    // The raycast crossed into a region we don't own; keep the distance-based visibility.
+
                 }
             }
 
-            // NMSHandler reads the entity id on this region and routes the packet to the player's region.
             nmsHandler.updateEntityNameTagForPlayer(player, entity, displayName, displayNameVisible && visible);
 
             if (visible && snapshot.isStackingTool()) {
@@ -794,7 +761,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
                     try {
                         player.spawnParticle(VersionUtils.DUST, particleLocation, 1, 0.0, 0.0, 0.0, 0.0, dustOptions);
                     } catch (Throwable ignored) {
-                        // The target location may have changed regions between the snapshot and this task.
+
                     }
                 });
             }
@@ -829,7 +796,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
                 try {
                     visible &= EntityUtils.hasLineOfSight(player, item, 0.75, true);
                 } catch (Throwable e) {
-                    // The raycast crossed into a region we don't own; keep the distance-based visibility.
+
                 }
             }
 
@@ -843,14 +810,16 @@ public class StackingThread implements StackingLogic, AutoCloseable {
 
         this.updatingHolograms = true;
         try {
-            this.stackChunkData.values().stream().flatMap(x -> x.getSpawners().values().stream()).forEach(StackedSpawner::updateDisplay);
+            for (StackChunkData chunkData : this.stackChunkData.values())
+                for (StackedSpawner stackedSpawner : chunkData.getSpawners().values())
+                    stackedSpawner.updateDisplay();
         } finally {
             this.updatingHolograms = false;
         }
     }
 
     public void cancelTasks() {
-        // Cancel the world-level tasks before the stack state is persisted.
+
         if (this.entityStackTask != null)
             this.entityStackTask.cancel();
 
@@ -869,12 +838,11 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         if (this.entityCleanupTask != null)
             this.entityCleanupTask.cancel();
 
-        // Cancel per-chunk maintenance tasks (Folia)
         for (ScheduledTask chunkTask : this.chunkMaintenanceTasks.values()) {
             try {
                 chunkTask.cancel();
             } catch (Throwable e) {
-                // Ignore, task handles may already be retired
+
             }
         }
         this.chunkMaintenanceTasks.clear();
@@ -885,7 +853,6 @@ public class StackingThread implements StackingLogic, AutoCloseable {
     public void close() {
         this.cancelTasks();
 
-        // StackManager persists data before closing, routing Folia saves to each owning region.
         this.clearInMemoryData();
     }
 
@@ -901,13 +868,6 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         this.foliaItemNametagIterator = null;
     }
 
-    /**
-     * Schedules the per-chunk maintenance task for a loaded chunk if it doesn't have one yet.
-     * Folia only; must be called from the region that owns the chunk (chunk load events) or while
-     * region ticking has not started (plugin startup backfill).
-     *
-     * @param chunk the chunk that was loaded
-     */
     public void onChunkLoaded(Chunk chunk) {
         if (this.disabled || !FoliaCompat.isFolia())
             return;
@@ -916,17 +876,11 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         if (this.chunkMaintenanceTasks.containsKey(key))
             return;
 
-        // Region tasks are keyed by chunk coordinates; they run on whichever region owns the chunk
         Location center = new Location(this.targetWorld, (chunk.getX() << 4) + 8, (this.targetWorld.getMinHeight() + this.targetWorld.getMaxHeight()) / 2, (chunk.getZ() << 4) + 8);
         ScheduledTask task = ThreadUtils.runTaskTimerAtLocation(center, () -> this.runChunkMaintenance(chunk.getX(), chunk.getZ()), 5L, CHUNK_MAINTENANCE_INTERVAL);
         this.chunkMaintenanceTasks.put(key, task);
     }
 
-    /**
-     * Cancels the per-chunk maintenance task for an unloaded chunk
-     *
-     * @param chunk the chunk that was unloaded
-     */
     public void onChunkUnloaded(Chunk chunk) {
         if (!FoliaCompat.isFolia())
             return;
@@ -938,19 +892,14 @@ public class StackingThread implements StackingLogic, AutoCloseable {
             try {
                 task.cancel();
             } catch (Throwable e) {
-                // Ignore, task handles may already be retired
+
             }
         }
+
+        if (this.entityCacheManager != null)
+            this.entityCacheManager.removeChunk(this.targetWorld, chunk.getX(), chunk.getZ());
     }
 
-    /**
-     * Rebuilds the entity cache for a single chunk and periodically rescans it for entities the plugin
-     * may have missed. Runs as a repeating task on the region that owns the chunk, replacing Folia's
-     * unsupported full-world scans with cheap region-local work.
-     *
-     * @param chunkX the chunk x coordinate
-     * @param chunkZ the chunk z coordinate
-     */
     private void runChunkMaintenance(int chunkX, int chunkZ) {
         if (this.disabled || !FoliaCompat.isFolia())
             return;
@@ -961,15 +910,13 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         Chunk chunk = this.targetWorld.getChunkAt(chunkX, chunkZ);
         Entity[] entities;
         try {
-            entities = chunk.getEntities(); // Owning region only
+            entities = chunk.getEntities();
         } catch (Exception e) {
             return;
         }
 
-        // Refresh cache membership for this chunk (entity reads are safe, we own the chunk)
         this.entityCacheManager.refreshChunk(this.targetWorld, chunkX, chunkZ, Arrays.asList(entities));
 
-        // Periodically rescan for missed entities
         long rescanFrequency = SettingKey.ENTITY_RESCAN_FREQUENCY.get();
         if (rescanFrequency <= 0)
             return;
@@ -984,11 +931,6 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         }
     }
 
-    /**
-     * Schedules per-chunk maintenance for every loaded chunk that doesn't have a task yet, and loads
-     * stack data for chunks the plugin never processed. Idempotent. See
-     * {@link dev.rosewood.rosestacker.manager.StackManager#backfillChunkMaintenance()}.
-     */
     public void backfillChunkMaintenance() {
         if (this.disabled || !FoliaCompat.isFolia())
             return;
@@ -999,11 +941,10 @@ public class StackingThread implements StackingLogic, AutoCloseable {
                 int chunkX = chunk.getX();
                 int chunkZ = chunk.getZ();
                 if (this.chunkMaintenanceTasks.containsKey(chunkKey(chunkX, chunkZ)))
-                    continue; // Already covered by the startup scan or chunk load events
+                    continue;
 
                 if (regionsTicking) {
-                    // PlugMan may enable RoseStacker after Folia's one-time init event. The chunk list
-                    // can be enumerated globally, but chunk contents must be loaded on each chunk's region.
+
                     Location location = new Location(this.targetWorld, (chunkX << 4) + 8, 0, (chunkZ << 4) + 8);
                     ThreadUtils.runOnPrimary(location, () -> this.backfillChunkMaintenance(chunkX, chunkZ));
                 } else {
@@ -1116,7 +1057,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
             this.stackedEntities.remove(key);
             this.setRemoved(entity);
         } else {
-            // Entity is null so we have to remove by value instead
+
             for (Entry<UUID, StackedEntity> entry : this.stackedEntities.entrySet()) {
                 if (entry.getValue() == stackedEntity) {
                     this.stackedEntities.remove(entry.getKey());
@@ -1136,7 +1077,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
             this.stackedItems.remove(key);
             this.setRemoved(item);
         } else {
-            // Item is null so we have to remove by value instead
+
             for (Entry<UUID, StackedItem> entry : this.stackedItems.entrySet()) {
                 if (entry.getValue() == stackedItem) {
                     this.stackedItems.remove(entry.getKey());
@@ -1179,7 +1120,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
             return 0;
 
         if (FoliaCompat.isFolia()) {
-            // Each entity removal is routed to its owning region
+
             for (StackedEntity stackedEntity : toRemove) {
                 LivingEntity entity = stackedEntity.getEntity();
                 this.setRemoved(entity);
@@ -1209,7 +1150,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         }
 
         if (FoliaCompat.isFolia()) {
-            // Each entity removal is routed to its owning region
+
             for (StackedItem stackedItem : toRemove) {
                 Item item = stackedItem.getItem();
                 this.setRemoved(item);
@@ -1233,7 +1174,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
     @Override
     public StackedEntity splitEntityStack(StackedEntity stackedEntity) {
         if (!FoliaCompat.canUseEntity(stackedEntity.getEntity())) {
-            // Folia: defer to the owning region, the caller receives null and the split completes asynchronously
+
             this.runOnEntityRegion(stackedEntity.getEntity(), () -> this.splitEntityStack(stackedEntity));
             return null;
         }
@@ -1273,7 +1214,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
             return null;
 
         if (!FoliaCompat.canUseEntity(livingEntity)) {
-            // Folia: entity state may only be touched by the owning region, the stack appears asynchronously
+
             this.runOnEntityRegion(livingEntity, () -> this.createEntityStack(livingEntity, tryStack));
             return null;
         }
@@ -1303,7 +1244,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
             return null;
 
         if (!FoliaCompat.canUseEntity(item)) {
-            // Folia: entity state may only be touched by the owning region, the stack appears asynchronously
+
             this.runOnEntityRegion(item, () -> this.createItemStack(item, tryStack));
             return null;
         }
@@ -1321,8 +1262,6 @@ public class StackingThread implements StackingLogic, AutoCloseable {
             item.removeMetadata(NEW_METADATA, this.rosePlugin);
         }
 
-        // Coalesce updates during large spawn bursts; thousands of merges into one stack should only
-        // rebuild its name once per tick, not once per spawned item.
         if (newStackedItem.getStackSize() > 0) {
             if (tryStack)
                 newStackedItem.updateDisplayLater();
@@ -1336,7 +1275,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
     @Override
     public StackedBlock createBlockStack(Block block, int amount) {
         if (!FoliaCompat.canUseBlock(block)) {
-            // Folia: block state may only be touched by the owning region, the stack appears asynchronously
+
             ThreadUtils.runTaskAtLocation(block.getLocation(), () -> this.createBlockStack(block, amount));
             return null;
         }
@@ -1353,7 +1292,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
     @Override
     public StackedSpawner createSpawnerStack(Block block, int amount, boolean placedByPlayer) {
         if (!FoliaCompat.canUseBlock(block)) {
-            // Folia: block state may only be touched by the owning region, the stack appears asynchronously
+
             ThreadUtils.runTaskAtLocation(block.getLocation(), () -> this.createSpawnerStack(block, amount, placedByPlayer));
             return null;
         }
@@ -1399,7 +1338,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
             return;
 
         if (!FoliaCompat.canUseLocation(location)) {
-            // Folia: defer to the region that owns the spawn location, the stack appears asynchronously
+
             ThreadUtils.runTaskAtLocation(location, () -> this.preStackEntities(entityType, amount, location, spawnReason));
             return;
         }
@@ -1439,7 +1378,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
                     for (int i = amount; i > 0; i--) {
                         Optional<StackedEntity> matchingEntity = nearbyStackedEntities.stream().filter(x -> stackSettings.testCanStackWith(x, x, false, true)).findFirst();
                         if (matchingEntity.isPresent()) {
-                            // Increase stack size by as much as we can
+
                             int amountToIncrease = Math.min(i, stackSettings.getMaxStackSize() - matchingEntity.get().getStackSize());
                             matchingEntity.get().increaseStackSize(amountToIncrease, false);
                             updatedEntities.add(matchingEntity.get());
@@ -1472,7 +1411,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         };
 
         if (FoliaCompat.isFolia()) {
-            // Folia: nearby entity queries and NMS entity creation require the owning region thread
+
             preStackTask.run();
         } else {
             ThreadUtils.runAsync(preStackTask);
@@ -1498,15 +1437,13 @@ public class StackingThread implements StackingLogic, AutoCloseable {
             return;
 
         if (!FoliaCompat.canUseLocation(location)) {
-            // Folia: defer to the region that owns the drop location; the items appear asynchronously
+
             ThreadUtils.runTaskAtLocation(location, () -> this.preStackItems(items, location, dropNaturally));
             return;
         }
 
-        // Merge items and store their amounts
         Map<ItemStack, Integer> itemStackAmounts = ItemUtils.reduceItemsByCounts(items);
 
-        // Fire the event to allow other plugins to manipulate the items before we stack and drop them
         PreDropStackedItemsEvent event = new PreDropStackedItemsEvent(itemStackAmounts, location);
         Bukkit.getPluginManager().callEvent(event);
         if (event.isCancelled())
@@ -1515,7 +1452,6 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         if (itemStackAmounts.isEmpty())
             return;
 
-        // If stacking is disabled, drop the items separated by their max stack size
         if (!this.stackManager.isItemStackingEnabled()) {
             for (Map.Entry<ItemStack, Integer> entry : itemStackAmounts.entrySet()) {
                 ItemStack itemStack = entry.getKey();
@@ -1536,7 +1472,6 @@ public class StackingThread implements StackingLogic, AutoCloseable {
             return;
         }
 
-        // Drop all the items stacked with the correct amounts
         this.stackManager.setEntityStackingTemporarilyDisabled(true);
 
         for (Map.Entry<ItemStack, Integer> entry : itemStackAmounts.entrySet()) {
@@ -1564,7 +1499,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
             return null;
 
         if (!FoliaCompat.canUseLocation(location)) {
-            // Folia: defer to the region that owns the drop location; the stack appears asynchronously
+
             ThreadUtils.runTaskAtLocation(location, () -> this.dropItemStack(itemStack, amount, location, dropNaturally));
             return null;
         }
@@ -1599,7 +1534,6 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         if (!chunk.isLoaded())
             return;
 
-        // Stacks that are still tracked in memory are always at least as up to date as the stored data
         StackChunkData existingData = this.stackChunkData.get(chunk);
 
         Map<Block, StackedSpawner> stackedSpawners = new ConcurrentHashMap<>();
@@ -1610,9 +1544,6 @@ public class StackingThread implements StackingLogic, AutoCloseable {
             for (StackedSpawner stackedSpawner : DataUtils.readStackedSpawners(chunk, stackedSpawners::containsKey))
                 stackedSpawners.put(stackedSpawner.getBlock(), stackedSpawner);
 
-            // Spawners without any stored stack data would otherwise stay untracked forever: they keep
-            // spawning with the spawn count their old stack left behind while the plugin sees a single
-            // spawner, so their displayed amount and the amount they drop no longer match what they spawn
             for (BlockState blockState : chunk.getTileEntities()) {
                 if (!(blockState instanceof CreatureSpawner))
                     continue;
@@ -1635,8 +1566,6 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         if (!stackedSpawners.isEmpty() || !stackedBlocks.isEmpty()) {
             this.stackChunkData.put(chunk, new StackChunkData(stackedSpawners, stackedBlocks));
 
-            // During startup the region threads aren't ticking yet and the displays are created by the
-            // hologram task once they are, scheduling them now would only add work to the first tick
             if (!FoliaCompat.isFolia() || FoliaCompat.isRegionsTicking()) {
                 ThreadUtils.runAsync(() -> {
                     stackedSpawners.values().forEach(StackedSpawner::updateDisplay);
@@ -1646,15 +1575,6 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         }
     }
 
-    /**
-     * Creates a spawner stack for a spawner block that has no stack data at all. Unlike
-     * {@link #createSpawnerStack(Block, int, boolean)} this never hands the work to another region: it is
-     * only called from {@link #loadChunkBlocks(Chunk)}, which already runs on the thread that owns the
-     * chunk (chunk load events and the startup scan) and already touches the chunk's block entities.
-     *
-     * @param block the spawner block to create a stack for
-     * @return the created stack, or null if the block can't hold a stack
-     */
     private StackedSpawner createMissingSpawnerStack(Block block) {
         if (block.getType() != Material.SPAWNER)
             return null;
@@ -1664,7 +1584,6 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         if (!this.stackManager.isSpawnerStackingEnabled() || !this.stackManager.isSpawnerTypeStackable(spawnedType))
             return null;
 
-        // The stack restores its own size from the spawner block, the caller re-creates the displays
         return new StackedSpawner(1, block, false, false);
     }
 
@@ -1744,8 +1663,6 @@ public class StackingThread implements StackingLogic, AutoCloseable {
                 storedEverything = false;
         }
 
-        // Only forget the stacks if they were actually stored, otherwise they would come back as single
-        // spawners (or not at all) while the spawners keep spawning with the spawn count of their old stacks
         if (clearStored && storedEverything)
             this.stackChunkData.remove(chunk);
     }
@@ -1806,13 +1723,6 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         }
     }
 
-    /**
-     * Saves all stack metadata from the region that owns its chunk or entity. This is used during a
-     * live PlugMan unload on Folia, where a plugin-disable callback may run on the global region and
-     * cannot directly read every world region.
-     *
-     * @return a future that completes when all region-local saves finish
-     */
     public CompletableFuture<Void> saveAllDataOnOwningRegions() {
         if (!FoliaCompat.isFolia() || !FoliaCompat.isRegionsTicking()) {
             this.saveAllData(false);
@@ -1869,7 +1779,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
                         try {
                             scheduledTask.cancel();
                         } catch (Throwable ignoredCancel) {
-                            // The task may have already retired.
+
                         }
                     }
                 });
@@ -1904,7 +1814,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
                         try {
                             scheduledTask.cancel();
                         } catch (Throwable ignoredCancel) {
-                            // The task may have already retired.
+
                         }
                     }
                 });
@@ -1918,11 +1828,10 @@ public class StackingThread implements StackingLogic, AutoCloseable {
 
     @Override
     public void saveAllData(boolean clearStored) {
-        // Save stacked blocks and spawners
+
         for (Chunk chunk : this.stackChunkData.keySet())
             this.saveChunkBlocks(chunk, false);
 
-        // Save stacked entities and items
         List<Stack<?>> stacks = new ArrayList<>(this.stackedEntities.size() + this.stackedItems.size());
         stacks.addAll(this.stackedEntities.values());
         stacks.addAll(this.stackedItems.values());
@@ -1932,18 +1841,12 @@ public class StackingThread implements StackingLogic, AutoCloseable {
             this.clearInMemoryData();
     }
 
-    /**
-     * Autosave entry point. On Folia each save is routed to the region that owns the data so no other
-     * region's state is touched; on other platforms this behaves exactly like {@link #saveAllData(boolean)}
-     * with {@code clearStored} false.
-     */
     public void autosave() {
         if (!FoliaCompat.isFolia()) {
             this.saveAllData(false);
             return;
         }
 
-        // Blocks and spawners: save each chunk's data from the region that owns the chunk
         for (Map.Entry<Chunk, StackChunkData> entry : this.stackChunkData.entrySet()) {
             StackChunkData stackChunkData = entry.getValue();
             Block anchor = stackChunkData.getSpawners().keySet().stream().findFirst().orElse(null);
@@ -1956,7 +1859,6 @@ public class StackingThread implements StackingLogic, AutoCloseable {
             ThreadUtils.runTaskAtLocation(anchor.getLocation(), () -> this.saveChunkBlocks(chunk, false));
         }
 
-        // Entities and items: save each stack's data from the region that owns its entity
         for (StackedEntity stackedEntity : this.stackedEntities.values()) {
             LivingEntity entity = stackedEntity.getEntity();
             if (entity == null)
@@ -1974,18 +1876,13 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         }
     }
 
-    /**
-     * Tries to stack a StackedEntity with all other StackedEntities
-     *
-     * @param stackedEntity the StackedEntity to try to stack
-     */
     @Override
     public void tryStackEntity(StackedEntity stackedEntity) {
         if (this.disabled)
             return;
 
         if (!FoliaCompat.canUseEntity(stackedEntity.getEntity())) {
-            // Folia: entity state may only be touched by the owning region
+
             this.runOnEntityRegion(stackedEntity.getEntity(), () -> this.tryStackEntity(stackedEntity));
             return;
         }
@@ -2072,7 +1969,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         }
 
         if (FoliaCompat.isFolia()) {
-            // Candidates are guaranteed to be owned by this region (cache filter), so removals can run inline
+
             for (StackedEntity toRemove : removable) {
                 LivingEntity removeEntity = toRemove.getEntity();
                 if (removeEntity != null)
@@ -2095,7 +1992,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         }
 
         if (!FoliaCompat.canUseEntity(item)) {
-            // Folia: entity state may only be touched by the owning region
+
             this.runOnEntityRegion(item, () -> this.tryStackItem(stackedItem));
             return;
         }
@@ -2111,8 +2008,6 @@ public class StackingThread implements StackingLogic, AutoCloseable {
             return;
         }
 
-        // Keep the stack in a small spatial index even when it hasn't moved. Looking up the 16x16x16
-        // entity-cache section for every new item makes a pile of N items take O(N^2) work.
         boolean moved = stackedItem.hasMoved();
         this.updateItemMergeIndex(stackedItem);
         if (!moved || stackedItem.getStackSize() >= stackSettings.getMaxStackSize())
@@ -2150,10 +2045,10 @@ public class StackingThread implements StackingLogic, AutoCloseable {
             increased.increaseStackSize(removed.getStackSize(), false);
             removed.increaseStackSize(-removed.getStackSize(), false);
             if (SettingKey.ITEM_RESET_DESPAWN_TIMER_ON_MERGE.get())
-                increased.getItem().setTicksLived(1); // Reset the 5 minute pickup timer
+                increased.getItem().setTicksLived(1);
 
             increased.getItem().setPickupDelay(Math.max(increased.getItem().getPickupDelay(), removed.getItem().getPickupDelay()));
-            removed.getItem().setPickupDelay(100); // Don't allow the item we just merged to get picked up or stacked
+            removed.getItem().setPickupDelay(100);
 
             if (FoliaCompat.isFolia()) {
                 Item removedItem = removed.getItem();
@@ -2210,7 +2105,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
 
                         Item otherItem = candidate.getItem();
                         if (otherItem == null || !FoliaCompat.canUseEntity(otherItem))
-                            continue; // Another region owns it; it will be considered by its own region.
+                            continue;
 
                         if (this.stackedItems.get(otherItem.getUniqueId()) != candidate) {
                             this.removeItemMergeIndex(candidate);
@@ -2357,9 +2252,6 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         REMOVED_ENTITIES.put(entity.getUniqueId(), true);
     }
 
-    /**
-     * @return the world that this StackingThread is acting on
-     */
     public World getTargetWorld() {
         return this.targetWorld;
     }

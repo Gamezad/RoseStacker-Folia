@@ -66,7 +66,7 @@ public class SpawnerStackSettings extends StackSettings {
             }
 
             if (SettingKey.SPAWNER_DONT_SPAWN_INTO_BLOCKS.get() && (requirementStrings.stream().noneMatch(x -> x.startsWith("fluid") || x.startsWith("air"))))
-                this.spawnRequirements.add(ConditionTags.parse("air")); // All entities that don't require fluids will require air
+                this.spawnRequirements.add(ConditionTags.parse("air"));
 
             if (requirementStrings.stream().noneMatch(x -> x.startsWith("max-nearby-entities")))
                 this.spawnRequirements.add(ConditionTags.parse("max-nearby-entities:" + SettingKey.SPAWNER_SPAWN_MAX_NEARBY_ENTITIES.get()));

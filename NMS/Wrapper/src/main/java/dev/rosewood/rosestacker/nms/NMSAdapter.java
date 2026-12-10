@@ -10,9 +10,9 @@ public final class NMSAdapter {
     static {
         try {
             String name = Bukkit.getServer().getClass().getPackage().getName();
-            if (name.contains("R")) { // Contains NMS package version, use that
+            if (name.contains("R")) {
                 name = name.substring(name.lastIndexOf('.') + 1);
-            } else { // We started not having these identifiers with Paper starting 1.20.5
+            } else {
                 int major = NMSUtil.getVersionNumber();
                 int minor = NMSUtil.getMinorVersionNumber();
                 if (major == 20 && (minor == 5 || minor == 6)) {
@@ -44,16 +44,10 @@ public final class NMSAdapter {
         } catch (Exception ignored) { }
     }
 
-    /**
-     * @return true if this server version is supported, false otherwise
-     */
     public static boolean isValidVersion() {
         return nmsHandler != null;
     }
 
-    /**
-     * @return the instance of the NMSHandler, or null if this server version is not supported
-     */
     public static NMSHandler getHandler() {
         return nmsHandler;
     }

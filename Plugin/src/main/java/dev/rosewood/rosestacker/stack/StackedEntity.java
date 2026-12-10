@@ -63,10 +63,10 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-
 public class StackedEntity extends Stack<EntityStackSettings> implements Comparable<StackedEntity> {
 
     private static boolean killerPropagationErrorLogged;
+    private static volatile CachedMultikillEnchantment multikillEnchantment;
 
     private LivingEntity entity;
     private StackedEntityDataStorage stackedEntityDataStorage;
@@ -102,8 +102,6 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
         this(entity, NMSAdapter.getHandler().createEntityDataStorage(entity, RoseStacker.getInstance().getManager(StackManager.class).getEntityDataStorageType(entity.getType())), true);
     }
 
-    // We are going to check if this entity is an NPC multiple times, since MythicMobs annoyingly doesn't
-    // actually register it as an NPC until a few ticks after it spawns
     public boolean checkNPC() {
         if (!this.npc && this.npcCheckCounter > 0) {
             if (NPCsHook.isNPC(this.entity))
@@ -123,7 +121,7 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
             return;
 
         if (!FoliaCompat.canUseEntity(entity)) {
-            // Folia: the new entity may live in another region, re-run this on its owning region
+
             ThreadUtils.runSync(entity, this::updateEntity);
             return;
         }
@@ -145,10 +143,6 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
                 this.updateDisplay();
         };
 
-        // EnderDragonChangePhaseEvents is called when reading the entity NBT data.
-        // Since we usually do this async and the event isn't allowed to be async, Spigot throws a fit.
-        // We switch over to a non-async thread specifically for ender dragons because of this.
-        // On Folia the reading region also has to own the dragon, otherwise we hop to it as well.
         if (entity instanceof EnderDragon && (!Bukkit.isPrimaryThread() || !FoliaCompat.canUseEntity(entity))) {
             ThreadUtils.runSync(entity, task);
         } else {
@@ -156,11 +150,6 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
         }
     }
 
-    /**
-     * Increases the stack size by a certain amount, clones the main entity
-     *
-     * @param updateDisplay Whether to update the entity's nametag or not
-     */
     public void increaseStackSize(int amount, boolean updateDisplay) {
         this.stackedEntityDataStorage.addClones(amount);
 
@@ -173,11 +162,6 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
         this.updateDisplay();
     }
 
-    /**
-     * Unstacks the visible entity from the stack and moves the next in line to the front
-     *
-     * @return The new StackedEntity of size 1 that was just created
-     */
     public StackedEntity decreaseStackSize() {
         if (this.stackedEntityDataStorage.isEmpty())
             return null;
@@ -192,9 +176,8 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
         this.stackSettings.applyUnstackProperties(this.entity, oldEntity);
         stackManager.updateStackedEntityKey(oldEntity, this);
         entityCacheManager.preCacheEntity(this.entity);
-        this.entity.setVelocity(this.entity.getVelocity().add(Vector.getRandom().subtract(new Vector(0.5, 0.5, 0.5)).multiply(0.01))); // Nudge the entity to unstack it from the old entity
+        this.entity.setVelocity(this.entity.getVelocity().add(Vector.getRandom().subtract(new Vector(0.5, 0.5, 0.5)).multiply(0.01)));
 
-        // Attempt to prevent adult entities from going into walls when a baby entity gets unstacked
         if (oldEntity instanceof Ageable ageable1 && this.entity instanceof Ageable ageable2 && !ageable1.isAdult() && ageable2.isAdult()) {
             Location centered = ageable1.getLocation();
             centered.setX(centered.getBlockX() + 0.5);
@@ -210,9 +193,6 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
         return new StackedEntity(oldEntity, NMSAdapter.getHandler().createEntityDataStorage(oldEntity, RoseStacker.getInstance().getManager(StackManager.class).getEntityDataStorageType(oldEntity.getType())));
     }
 
-    /**
-     * @deprecated Use {@link #getDataStorage()} instead
-     */
     @Deprecated(forRemoval = true)
     public StackedEntityDataStorage getStackedEntityNBT() {
         return this.getDataStorage();
@@ -222,58 +202,26 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
         return this.stackedEntityDataStorage;
     }
 
-    /**
-     * Warning! This method should not be used outside this plugin.
-     * This method overwrites the data storage and NOTHING ELSE.
-     * If the stack size were to change, there would be no way of detecting it, you have been warned!
-     *
-     * @param stackedEntityDataStorage The data storage to overwrite with
-     * @deprecated Use {@link #setDataStorage(StackedEntityDataStorage)} instead
-     */
     @Deprecated(forRemoval = true)
     public void setStackedEntityNBT(StackedEntityDataStorage stackedEntityDataStorage) {
         this.setDataStorage(stackedEntityDataStorage);
     }
 
-    /**
-     * Warning! This method should not be used outside this plugin.
-     * This method overwrites the data storage and NOTHING ELSE.
-     * If the stack size were to change, there would be no way of detecting it, you have been warned!
-     *
-     * @param stackedEntityDataStorage The data storage to overwrite with
-     */
     public void setDataStorage(StackedEntityDataStorage stackedEntityDataStorage) {
         stackedEntityDataStorage.updateEntity(this.entity);
         this.stackedEntityDataStorage = stackedEntityDataStorage;
         this.updateDisplay();
     }
 
-    /**
-     * Drops all loot and experience for all internally-stacked entities.
-     * Does not include loot for the current entity.
-     *
-     * @param existingLoot The loot from this.entity, nullable
-     * @param droppedExp The exp dropped from this.entity
-     */
     public void dropStackLoot(Collection<ItemStack> existingLoot, int droppedExp) {
         this.dropPartialStackLoot(this.getStackSize(), existingLoot, droppedExp);
     }
 
-    /**
-     * Drops loot for entities that are part of the stack.
-     * Does not include loot for the current entity.
-     *
-     * @param existingLoot The loot from this.entity, nullable
-     * @param droppedExp The exp dropped from this.entity
-     */
     public void dropPartialStackLoot(int count, Collection<ItemStack> existingLoot, int droppedExp) {
         int originalStackSize = this.getStackSize();
         this.calculateAndDropPartialStackLoot(() -> this.calculateEntityDrops(count - 1, false, droppedExp, null, null, new EntityDrops(new ArrayList<>(existingLoot), droppedExp), originalStackSize, count));
     }
 
-    /**
-     * @deprecated this should be static, it doesn't really use the stacked entity state at all
-     */
     @Deprecated
     public void dropPartialStackLoot(Collection<LivingEntity> internalEntities) {
         int killedEntities = internalEntities.size();
@@ -284,9 +232,6 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
         });
     }
 
-    /**
-     * @deprecated this should be static, it doesn't really use the stacked entity state at all
-     */
     @Deprecated
     public void dropPartialStackLoot(Collection<EntityDataEntry> internalEntityData, Collection<ItemStack> existingLoot, int droppedExp) {
         LivingEntity thisEntity = this.entity;
@@ -297,15 +242,12 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
     }
 
     private void calculateAndDropPartialStackLoot(Supplier<EntityDrops> calculator) {
-        // Folia: death processing must run on the region owning the entity, the loot calculation reads
-        // world state (loot tables, block positions) and can never hop onto an async thread there
+
         if (NMSUtil.isFolia() && !FoliaCompat.canUseEntity(this.entity)) {
             ThreadUtils.runSync(this.entity, () -> this.calculateAndDropPartialStackLoot(calculator));
             return;
         }
 
-        // The stack loot can either be processed synchronously or asynchronously depending on a setting
-        // It should always be processed async unless errors are caused by other plugins
         Player killer = this.entity.getKiller();
         boolean async = SettingKey.ENTITY_DEATH_EVENT_RUN_ASYNC.get();
         Runnable mainTask = () -> {
@@ -327,7 +269,7 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
         };
 
         if (NMSUtil.isFolia()) {
-            // Stay on the owning region; finishTask runs inline because region threads are primary threads
+
             mainTask.run();
         } else if (async && Bukkit.isPrimaryThread()) {
             ThreadUtils.runAsync(mainTask);
@@ -338,48 +280,21 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
         }
     }
 
-    /**
-     * Calculates the entity drops. May be called async or sync.
-     *
-     * @param count The number of entities to drop items for
-     * @param includeMainEntity Whether to include the main entity in the calculation
-     * @param entityExpValue The exp value of the entity
-     * @return The calculated entity drops
-     */
     @ApiStatus.Internal
     public EntityDrops calculateEntityDrops(int count, boolean includeMainEntity, int entityExpValue) {
         return this.calculateEntityDrops(count, includeMainEntity, entityExpValue, null);
     }
 
-    /**
-     * Calculates the entity drops. May be called async or sync.
-     *
-     * @param count The number of entities to drop items for
-     * @param includeMainEntity Whether to include the main entity in the calculation
-     * @param entityExpValue The exp value of the entity
-     * @param lootingModifier The looting modifier, nullable
-     * @return The calculated entity drops
-     */
     @ApiStatus.Internal
     public EntityDrops calculateEntityDrops(int count, boolean includeMainEntity, int entityExpValue, Integer lootingModifier) {
         return this.calculateEntityDrops(count, includeMainEntity, entityExpValue, lootingModifier, null, null, null, null);
     }
 
-    /**
-     * Calculates the entity drops. May be called async or sync.
-     *
-     * @param internalEntities The entities to calculate drops for, unapproximated
-     * @param entityExpValue The exp value of the entity
-     * @param lootingModifier The looting modifier, nullable, defaults to the killer's looting value
-     * @param mainEntity The main entity to use for loot calculations, primarily used to copy entity properties such as the killer, nullable, defaults to the stack entity
-     * @param mainEntityDrops The main entity drops to include in the loot calculations, nullable
-     * @return The calculated entity drops
-     */
     @ApiStatus.Internal
     public EntityDrops calculateEntityDrops(Collection<EntityDataEntry> internalEntities, int entityExpValue, Integer lootingModifier,
                                             LivingEntity mainEntity, EntityDrops mainEntityDrops,
                                             Integer originalStackSize, Integer entityKillCount) {
-        // Cache the current entity just in case it somehow changes while we are processing the loot
+
         if (mainEntity == null)
             mainEntity = this.entity;
 
@@ -392,7 +307,7 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
         int approximationAmount = SettingKey.ENTITY_LOOT_APPROXIMATION_AMOUNT.get();
         if (SettingKey.ENTITY_LOOT_APPROXIMATION_ENABLED.get() && count > threshold) {
             Iterator<EntityDataEntry> entryIterator = internalEntities.iterator();
-            int offset = mainEntityDrops != null ? 1 : 0; // If main entity drops are present, we've already approximated one entity, make sure to account for it
+            int offset = mainEntityDrops != null ? 1 : 0;
             while (entryIterator.hasNext() && finalEntities.size() < approximationAmount - offset)
                 finalEntities.add(entryIterator.next().createEntity(location, false, type));
             multiplier = (internalEntities.size() + offset) / (double) approximationAmount;
@@ -403,22 +318,11 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
         return this.calculateEntityDrops(finalEntities, multiplier, entityExpValue, lootingModifier, mainEntity, mainEntityDrops, originalStackSize, entityKillCount);
     }
 
-    /**
-     * Calculates the entity drops. May be called async or sync.
-     *
-     * @param count The number of entities to drop items for
-     * @param includeMainEntity Whether to include the main entity in the calculation
-     * @param entityExpValue The exp value of the entity
-     * @param lootingModifier The looting modifier, nullable, defaults to the killer's looting value
-     * @param mainEntity The main entity to use for loot calculations, primarily used to copy entity properties such as the killer, nullable, defaults to the stack entity
-     * @param mainEntityDrops The main entity drops to include in the loot calculations, nullable
-     * @return The calculated entity drops
-     */
     @ApiStatus.Internal
     public EntityDrops calculateEntityDrops(int count, boolean includeMainEntity, int entityExpValue, Integer lootingModifier,
                                             LivingEntity mainEntity, EntityDrops mainEntityDrops,
                                             Integer originalStackSize, Integer entityKillCount) {
-        // Cache the current entity just in case it somehow changes while we are processing the loot
+
         if (mainEntity == null)
             mainEntity = this.entity;
 
@@ -434,7 +338,7 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
         int threshold = SettingKey.ENTITY_LOOT_APPROXIMATION_THRESHOLD.get();
         int approximationAmount = SettingKey.ENTITY_LOOT_APPROXIMATION_AMOUNT.get();
         if (SettingKey.ENTITY_LOOT_APPROXIMATION_ENABLED.get() && count > threshold) {
-            int offset = mainEntityDrops != null ? 1 : 0; // If main entity drops are present, we've already approximated one entity, make sure to account for it
+            int offset = mainEntityDrops != null ? 1 : 0;
             this.stackedEntityDataStorage.forEachCapped(approximationAmount - offset, finalEntities::add);
             multiplier = (count + offset) / (double) approximationAmount;
         } else {
@@ -471,11 +375,9 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
 
         NMSHandler nmsHandler = NMSAdapter.getHandler();
         for (LivingEntity entity : stackEntities) {
-            // These are cosmetic copies onto simulated entities. A failure here (for example a server build
-            // that is missing an NMS method this plugin was compiled against) must never abort the rest of
-            // the loot calculation, otherwise the whole stack drops nothing.
+
             try {
-                // Propagate fire ticks and last damage cause
+
                 entity.setFireTicks(mainEntity.getFireTicks());
                 if (fromSpawner)
                     SpawnerFlagPersistenceHook.flagSpawnerSpawned(entity);
@@ -504,7 +406,7 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
                     }
                     iterations = totalSlimes;
                 }
-                switch (entity.getType()) { // Slimes require size 1 to drop items, magma cubes require > size 1
+                switch (entity.getType()) {
                     case SLIME -> ((Slime) entity).setSize(1);
                     case MAGMA_CUBE -> ((MagmaCube) entity).setSize(2);
                 }
@@ -555,7 +457,6 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
                 entityDrops.put(entity, new EntityDrops(entityItems, entityExperience));
             }
 
-            // Prevent magma cubes from splitting
             if (isSlime && entity.getType() == EntityType.MAGMA_CUBE)
                 ((MagmaCube) entity).setSize(1);
 
@@ -563,7 +464,6 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
                 SpawnerFlagPersistenceHook.unflagSpawnerSpawned(entity);
         }
 
-        // Call the EntityStackMultipleDeathEvent if enabled
         if (!callEvents) {
             EntityStackMultipleDeathEvent event = new EntityStackMultipleDeathEvent(this, entityDrops, originalStackSize, entityKillCount, multiplier, mainEntity, killer, this::calculateFinalEntityDrops);
             Bukkit.getPluginManager().callEvent(event);
@@ -580,7 +480,6 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
             finalExp += drops.getExperience();
         }
 
-        // Multiply loot
         if (multiplier > 1) {
             finalItems = ItemUtils.getMultipliedItemStacks(finalItems, multiplier, true);
             finalExp = (int) Math.min(Math.round(finalExp * multiplier), Integer.MAX_VALUE);
@@ -589,15 +488,10 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
         return new EntityDrops(finalItems, finalExp);
     }
 
-    /**
-     * @return true if this entity should stay stacked, otherwise false
-     */
     public boolean shouldStayStacked() {
         if (this.entity == null || this.stackSettings == null || this.stackedEntityDataStorage.isEmpty())
             return true;
 
-        // Ender dragons call an EnderDragonChangePhaseEvent upon entity construction
-        // We want to be able to do this check async, we just won't let ender dragons unstack without dying
         if (this.entity instanceof EnderDragon)
             return true;
 
@@ -666,7 +560,7 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
             return;
 
         if (!FoliaCompat.canUseEntity(this.entity)) {
-            // Folia: nametag packets are built from entity state, run on the owning region
+
             ThreadUtils.runSync(this.entity, this::updateDisplay);
             return;
         }
@@ -683,12 +577,6 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
         return this.stackSettings;
     }
 
-    /**
-     * Gets the StackedEntity that two stacks should stack into
-     *
-     * @param stack2 the second StackedEntity
-     * @return a positive int if this stack should be preferred, or a negative int if the other should be preferred
-     */
     @Override
     public int compareTo(StackedEntity stack2) {
         Entity entity1 = this.getEntity();
@@ -706,12 +594,6 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
         return this.getStackSize() > stack2.getStackSize() ? 1 : -1;
     }
 
-    /**
-     * Checks if the entity stack should die at once
-     *
-     * @param overrideKiller The player that is causing the entity to die, nullable
-     * @return true if the whole stack should die, otherwise false
-     */
     public boolean isEntireStackKilledOnDeath(@Nullable Player overrideKiller) {
         EntityDamageEvent lastDamageCause = this.entity.getLastDamageCause();
         if (overrideKiller == null)
@@ -723,23 +605,15 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
                 || (overrideKiller != null && SettingKey.ENTITY_KILL_ENTIRE_STACK_ON_DEATH_PERMISSION.get() && overrideKiller.hasPermission("rosestacker.killentirestack"));
     }
 
-    /**
-     * @return true if the whole stack should die at once, otherwise false
-     */
     public boolean isEntireStackKilledOnDeath() {
         return this.isEntireStackKilledOnDeath(null);
     }
 
-    /**
-     * Kills the entire entity stack and drops its loot
-     *
-     * @param event The event that caused the entity to die, nullable
-     */
     public void killEntireStack(@Nullable EntityDeathEvent event) {
         int amount = this.getStackSize();
         int experience = event != null ? event.getDroppedExp() : EntityUtils.getApproximateExperience(this.entity);
         if (SettingKey.ENTITY_DROP_ACCURATE_ITEMS.get()) {
-            // Make sure the entity size is correct to allow drops
+
             if (this.entity.getType() == EntityType.SLIME) {
                 ((Slime) this.entity).setSize(1);
             } else if (this.entity.getType() == EntityType.MAGMA_CUBE) {
@@ -753,7 +627,6 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
                 event.getDrops().clear();
             }
 
-            // Make sure it doesn't split
             if (this.entity.getType() == EntityType.MAGMA_CUBE)
                 ((MagmaCube) this.entity).setSize(1);
             if (this.entity.getType().name().equals("SULFUR_CUBE"))
@@ -776,9 +649,6 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
             this.entity.remove();
     }
 
-    /**
-     * Kills the entire entity stack and drops its loot
-     */
     public void killEntireStack() {
         this.killEntireStack(null);
     }
@@ -814,7 +684,6 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
 
         this.decreaseStackSize();
 
-        // Prevent the entity from splitting
         switch (originalEntity.getType()) {
             case SLIME -> ((Slime) originalEntity).setSize(1);
             case MAGMA_CUBE -> ((MagmaCube) originalEntity).setSize(1);
@@ -830,10 +699,19 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
         Player killer = entity.getKiller();
         if (!SettingKey.ENTITY_MULTIKILL_PLAYER_ONLY.get() || killer != null) {
             if (SettingKey.ENTITY_MULTIKILL_ENCHANTMENT_ENABLED.get()) {
-                Enchantment requiredEnchantment = Enchantment.getByKey(NamespacedKey.fromString(SettingKey.ENTITY_MULTIKILL_ENCHANTMENT_TYPE.get()));
+                String enchantmentType = SettingKey.ENTITY_MULTIKILL_ENCHANTMENT_TYPE.get();
+                CachedMultikillEnchantment cache = multikillEnchantment;
+                Enchantment requiredEnchantment;
+                if (cache != null && cache.configValue().equals(enchantmentType)) {
+                    requiredEnchantment = cache.enchantment();
+                } else {
+                    requiredEnchantment = Enchantment.getByKey(NamespacedKey.fromString(enchantmentType));
+                    if (requiredEnchantment != null)
+                        multikillEnchantment = new CachedMultikillEnchantment(enchantmentType, requiredEnchantment);
+                }
+
                 if (requiredEnchantment == null) {
-                    // Only decrease stack size by 1 and print a warning to the console
-                    RoseStacker.getInstance().getLogger().warning("Invalid multikill enchantment type: " + SettingKey.ENTITY_MULTIKILL_ENCHANTMENT_TYPE.get());
+                    RoseStacker.getInstance().getLogger().warning("Invalid multikill enchantment type: " + enchantmentType);
                     enchantmentMultiplier = 0;
                 } else if (killer != null) {
                     enchantmentMultiplier = killer.getInventory().getItemInMainHand().getEnchantmentLevel(requiredEnchantment);
@@ -851,30 +729,21 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
         if (upperValue < lowerValue)
             upperValue = lowerValue;
 
-        long seed = entity.getUniqueId().getMostSignificantBits(); // Consistent seed for same entity UUID so other plugins can calculate the same kill amount
+        long seed = entity.getUniqueId().getMostSignificantBits();
         int targetAmount = StackerUtils.seededRandomInRange(seed, lowerValue, upperValue);
         return Math.max(1, targetAmount * enchantmentMultiplier);
     }
 
-    /**
-     * Checks if multiple entities are dying from the EntityDeathEvent and an {@link EntityStackMultipleDeathEvent} is
-     * going to be called.
-     *
-     * @param event The EntityDeathEvent to check
-     * @return true if multiple entities are dying during this event, false otherwise
-     */
     public boolean areMultipleEntitiesDying(@NotNull EntityDeathEvent event) {
-        // Individual events will be called if we are triggering death events
+
         if (SettingKey.ENTITY_TRIGGER_DEATH_EVENT_FOR_ENTIRE_STACK_KILL.get()
                 || !SettingKey.ENTITY_DROP_ACCURATE_ITEMS.get()
                 || this.getStackSize() == 1)
             return false;
 
-        // Ignore if entire stack kill
         if (this.isEntireStackKilledOnDeath())
             return true;
 
-        // Is partial stack kill
         Player killer = event.getEntity().getKiller();
         if (!SettingKey.ENTITY_MULTIKILL_ENABLED.get())
             return false;
@@ -885,9 +754,6 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
         return getNextMultikillAmount(event.getEntity(), this.getStackSize()) > 1;
     }
 
-    /**
-     * @return true if the entity has moved since the last time this method was called
-     */
     public boolean hasMoved() {
         Location location = this.entity.getLocation();
         boolean moved = location.getX() != this.x || location.getY() != this.y || location.getZ() != this.z;
@@ -902,5 +768,19 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
     public void resetHasMoved() {
         this.x = this.y = this.z = 0;
     }
+
+    public double getLastKnownX() {
+        return this.x;
+    }
+
+    public double getLastKnownY() {
+        return this.y;
+    }
+
+    public double getLastKnownZ() {
+        return this.z;
+    }
+
+    private record CachedMultikillEnchantment(String configValue, Enchantment enchantment) { }
 
 }

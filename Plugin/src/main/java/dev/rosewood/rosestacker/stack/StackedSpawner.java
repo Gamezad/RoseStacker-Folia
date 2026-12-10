@@ -36,6 +36,7 @@ public class StackedSpawner extends Stack<SpawnerStackSettings> {
     private StackedSpawnerGui stackedSpawnerGui;
     private List<Class<? extends ConditionTag>> lastInvalidConditions;
     private SpawnerStackSettings stackSettings;
+    private List<String> lastDisplayStrings;
 
     public StackedSpawner(int size, Block spawner, boolean placedByPlayer, boolean updateDisplay) {
         if (spawner.getType() != Material.SPAWNER)
@@ -51,10 +52,7 @@ public class StackedSpawner extends Stack<SpawnerStackSettings> {
         this.spawnerTile = NMSAdapter.getHandler().injectStackedSpawnerTile(this);
 
         if (this.spawnerTile != null) {
-            // The spawner block keeps a copy of its own stack size. The size in the per-chunk data is only
-            // written when RoseStacker saves, so a chunk that is saved or reloaded in between would
-            // otherwise restore a stale or missing size (usually a single spawner) while the spawner keeps
-            // spawning with the spawn count of the old stack size.
+
             int storedSize = PersistentDataUtils.getStackedSpawnerSize(this.spawnerTile);
             if (storedSize > this.size)
                 this.size = storedSize;
@@ -71,29 +69,16 @@ public class StackedSpawner extends Stack<SpawnerStackSettings> {
         this(size, spawner, placedByPlayer, true);
     }
 
-    /**
-     * This constructor should only be used by the converters and SHOULD NEVER be put into a StackingThread
-     *
-     * @param size The size of the stack
-     * @param location The Location of the stack
-     */
     public StackedSpawner(int size, Location location) {
         this.size = size;
         if (location.getWorld() != null)
             this.block = location.getWorld().getBlockAt(location);
     }
 
-    /**
-     * @return the StackedSpawnerTile object containing the most up-to-date information about this spawner
-     */
     public StackedSpawnerTile getSpawnerTile() {
         return this.spawnerTile;
     }
 
-    /**
-     * @return a copy of the spawner's CreatureSpawner state
-     * @implNote It is recommended to use {@link #getSpawnerTile} instead as it is updated live, this object is likely to be <i>very</i> stale
-     */
     public CreatureSpawner getSpawner() {
         if (this.cachedCreatureSpawner == null && this.block.getType() == Material.SPAWNER)
             this.cachedCreatureSpawner = (CreatureSpawner) this.getBlock().getState();
@@ -105,8 +90,10 @@ public class StackedSpawner extends Stack<SpawnerStackSettings> {
     }
 
     public void kickOutGuiViewers() {
-        if (this.stackedSpawnerGui != null)
+        if (this.stackedSpawnerGui != null) {
             this.stackedSpawnerGui.kickOutViewers();
+            this.stackedSpawnerGui = null;
+        }
     }
 
     public void increaseStackSize(int amount) {
@@ -152,7 +139,7 @@ public class StackedSpawner extends Stack<SpawnerStackSettings> {
             return;
 
         if (!FoliaCompat.canUseBlock(this.block)) {
-            // Folia: spawner state and the hologram armor stand live in the block's region
+
             if (this.block != null)
                 ThreadUtils.runSync(this.block.getLocation(), this::updateDisplay);
             return;
@@ -166,6 +153,7 @@ public class StackedSpawner extends Stack<SpawnerStackSettings> {
         int sizeForHologram = SettingKey.SPAWNER_DISPLAY_TAGS_SINGLE.get() ? 0 : 1;
         if (this.size <= sizeForHologram) {
             hologramManager.deleteHologram(location);
+            this.lastDisplayStrings = null;
             return;
         }
 
@@ -176,6 +164,10 @@ public class StackedSpawner extends Stack<SpawnerStackSettings> {
             displayStrings = localeManager.getLocaleMessages("spawner-hologram-display" + (this.spawnerTile.getSpawnerType().isEmpty() ? "-empty" : ""), this.getPlaceholders());
         }
 
+        if (hologramManager.hasHologram(location) && displayStrings.equals(this.lastDisplayStrings))
+            return;
+
+        this.lastDisplayStrings = displayStrings;
         hologramManager.createOrUpdateHologram(location, displayStrings);
     }
 
@@ -205,13 +197,12 @@ public class StackedSpawner extends Stack<SpawnerStackSettings> {
 
     public void updateSpawnerProperties(boolean resetDelay) {
         if (!FoliaCompat.canUseBlock(this.block)) {
-            // Folia: spawner tile state may only be touched by the block's region
+
             if (this.block != null)
                 ThreadUtils.runSync(this.block.getLocation(), () -> this.updateSpawnerProperties(resetDelay));
             return;
         }
 
-        // Handle the entity type changing
         SpawnerType spawnerType = this.spawnerTile.getSpawnerType();
         PersistentDataUtils.setStackedSpawnerSize(this.spawnerTile, this.size);
 

@@ -9,14 +9,6 @@ import java.util.stream.Collectors;
 import org.bukkit.entity.EntityType;
 import org.jetbrains.annotations.ApiStatus;
 
-/**
- * Represents a type of entity that can be spawned by a spawner, may be empty.
- * Can contain multiple EntityTypes.
- * <p>
- * This is a rough intermediary for the BaseSpawner spawn potentials.
- * It is currently lacking entry weights and being able to spawn entities from NBT strings.
- * </p>
- */
 @ApiStatus.Experimental
 public final class SpawnerType {
 
@@ -37,9 +29,6 @@ public final class SpawnerType {
         this.entityTypes = List.copyOf(entityTypes);
     }
 
-    /**
-     * @return the next type of entity to be spawned
-     */
     public Optional<EntityType> get() {
         if (this.entityTypes.isEmpty())
             return Optional.empty();
@@ -47,21 +36,10 @@ public final class SpawnerType {
         return Optional.of(this.entityTypes.get(this.activeIndex));
     }
 
-    /**
-     * @return the next type of entity to be spawned
-     * @throws IllegalStateException if the spawner type is empty
-     */
     public EntityType getOrThrow() {
         return this.get().orElseThrow(() -> new IllegalStateException("Check isEmpty() before calling getOrThrow()"));
     }
 
-    /**
-     * Gets the next type of entity to be spawned and updates the current type to the next one.
-     * Must check isEmpty() before calling this method.
-     *
-     * @return the next type of entity to be spawned
-     * @throws IllegalStateException if the spawner type is empty
-     */
     public EntityType next() {
         if (this.entityTypes.isEmpty())
             throw new IllegalStateException("Check isEmpty() before calling next()");
@@ -70,37 +48,22 @@ public final class SpawnerType {
         return this.entityTypes.get(this.activeIndex);
     }
 
-    /**
-     * @return true if this spawner type is empty
-     */
     public boolean isEmpty() {
         return this.entityTypes.isEmpty();
     }
 
-    /**
-     * @return the number of entity types this spawner type contains
-     */
     public int size() {
         return this.entityTypes.size();
     }
 
-    /**
-     * @return an unmodifiable list of entity types this spawner type contains
-     */
     public List<EntityType> getEntityTypes() {
         return this.entityTypes;
     }
 
-    /**
-     * @return a String representation of the current spawned EntityType enum (or "EMPTY" if empty)
-     */
     public String getEnumName() {
         return this.get().map(Enum::name).orElse("EMPTY");
     }
 
-    /**
-     * @return a SpawnerType with a specific EntityType
-     */
     public static SpawnerType of(EntityType entityType) {
         if (entityType == null || entityType == EntityType.UNKNOWN)
             return empty();
@@ -108,16 +71,10 @@ public final class SpawnerType {
         return new SpawnerType(entityType);
     }
 
-    /**
-     * @return a SpawnerType with one or more EntityTypes
-     */
     public static SpawnerType of(EntityType... entityTypes) {
         return new SpawnerType(Arrays.asList(entityTypes));
     }
 
-    /**
-     * @return a SpawnerType with one or more EntityTypes
-     */
     public static SpawnerType of(Collection<EntityType> entityTypes) {
         if (entityTypes.isEmpty())
             return empty();
@@ -126,9 +83,6 @@ public final class SpawnerType {
         return new SpawnerType(filteredTypes);
     }
 
-    /**
-     * @return the empty spawner type
-     */
     public static SpawnerType empty() {
         return EMPTY;
     }

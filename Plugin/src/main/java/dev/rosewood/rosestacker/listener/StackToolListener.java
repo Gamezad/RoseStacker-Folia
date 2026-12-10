@@ -17,6 +17,7 @@ import dev.rosewood.rosestacker.utils.StackerUtils;
 import dev.rosewood.rosestacker.utils.ThreadUtils;
 import dev.rosewood.rosestacker.utils.VersionUtils;
 import java.util.HashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.Map;
 import java.util.UUID;
 import org.bukkit.Material;
@@ -48,15 +49,9 @@ public class StackToolListener implements Listener {
     public StackToolListener(RosePlugin rosePlugin) {
         this.rosePlugin = rosePlugin;
 
-        this.selectedEntities = new HashMap<>();
+        this.selectedEntities = new ConcurrentHashMap<>();
     }
 
-    /**
-     * Handles Right Clicking for StackedEntities.
-     * Handles Shift Right Clicking for StackedEntities.
-     *
-     * @param event The PlayerInteractAtEntityEvent
-     */
     @EventHandler(priority = EventPriority.LOWEST)
     public void onRightClick(PlayerInteractAtEntityEvent event) {
         Player player = event.getPlayer();
@@ -95,11 +90,6 @@ public class StackToolListener implements Listener {
         }
     }
 
-    /**
-     * Handles Shift Left Clicks for StackedEntities
-     *
-     * @param event The EntityDamageByEntityEvent
-     */
     @EventHandler(priority = EventPriority.LOWEST)
     public void onLeftClickEntity(EntityDamageByEntityEvent event) {
         if (!(event.getDamager() instanceof Player player))
@@ -176,11 +166,6 @@ public class StackToolListener implements Listener {
         }
     }
 
-    /**
-     * Handles Shift Left Click for StackedItems
-     *
-     * @param event The PlayerInteractEvent
-     */
     @EventHandler(priority = EventPriority.LOWEST)
     public void onInteract(PlayerInteractEvent event) {
         Player player = event.getPlayer();
@@ -295,7 +280,6 @@ public class StackToolListener implements Listener {
             }
         }
 
-        // Make the item bob a little bit
         player.updateInventory();
     }
 

@@ -45,39 +45,22 @@ public final class StackerUtils {
     public static final Random SEEDED_RANDOM = new Random();
     private static Set<EntityType> cachedStackableEntityTypes;
 
-    private static NumberFormat formatter = NumberFormat.getInstance();
+    private static final ThreadLocal<CachedFormatter> THREAD_FORMATTERS = ThreadLocal.withInitial(CachedFormatter::new);
+    private static volatile int formatterGeneration;
+    private static volatile DecimalFormatSymbols formatterSymbols = DecimalFormatSymbols.getInstance();
 
-    /**
-     * Formats a string from THIS_FORMAT to This Format
-     *
-     * @param name The name to format
-     * @return the reformatted string
-     */
     public static String formatName(String name) {
         return Arrays.stream(name.replace('_', ' ').split("\\s+"))
                 .map(x -> x.substring(0, 1).toUpperCase() + x.substring(1).toLowerCase())
                 .collect(Collectors.joining(" "));
     }
 
-    /**
-     * Formats a Material name from THIS_FORMAT to This Format
-     *
-     * @param material The material to format the name of
-     * @return the reformatted string
-     */
     public static String formatMaterialName(Material material) {
         if (material == Material.TNT)
-            return "TNT"; // The one exception
+            return "TNT";
         return formatName(material.name());
     }
 
-    /**
-     * Gets a random value between the given range, inclusively
-     *
-     * @param min The minimum value
-     * @param max The maximum value
-     * @return A value between the min and max, inclusively
-     */
     public static int randomInRange(int min, int max) {
         if (min == max)
             return min;
@@ -90,13 +73,6 @@ public final class StackerUtils {
         return RANDOM.nextInt(max - min + 1) + min;
     }
 
-    /**
-     * Gets a seeded random value between the given range, inclusively
-     *
-     * @param min The minimum value
-     * @param max The maximum value
-     * @return A value between the min and max, inclusively
-     */
     public static int seededRandomInRange(long seed, int min, int max) {
         if (min == max)
             return min;
@@ -125,13 +101,6 @@ public final class StackerUtils {
         return RANDOM.nextDouble() <= chance;
     }
 
-    /**
-     * Calculates the number of times a chance passes against a certain number of attempts
-     *
-     * @param chance The percent chance, 0-1, that the attempt will pass
-     * @param attempts The number of times to attempt the chance
-     * @return The number of times that the chance passed in the number of attempts
-     */
     public static int countPassedChances(double chance, int attempts) {
         if (chance == 0) return 0;
         if (chance == 1) return attempts;
@@ -149,14 +118,6 @@ public final class StackerUtils {
         return (int) Math.round(RANDOM.nextGaussian(mean, stdDev));
     }
 
-    /**
-     * Drops experience at a given location
-     *
-     * @param location to spawn experience
-     * @param lowerBound minimum amount to drop
-     * @param upperBound maximum amount to drop
-     * @param step the max size an orb can be, will drop multiple orbs if this is exceeded
-     */
     public static void dropExperience(Location location, long lowerBound, long upperBound, int step) {
         World world = location.getWorld();
         if (world == null)
@@ -164,7 +125,7 @@ public final class StackerUtils {
 
         long experience = RANDOM.nextLong(upperBound - lowerBound + 1) + lowerBound;
 
-        int chunkAmount = Math.max(2, step); // Prevent infinite loops and always use at minimum a step of 2
+        int chunkAmount = Math.max(2, step);
         while (experience > chunkAmount) {
             EntitySpawnUtil.spawn(location.clone().add(RANDOM.nextDouble() - 0.5, RANDOM.nextDouble() - 0.5, RANDOM.nextDouble() - 0.5), ExperienceOrb.class, x -> x.setExperience(chunkAmount));
             experience -= chunkAmount;
@@ -176,9 +137,6 @@ public final class StackerUtils {
         }
     }
 
-    /**
-     * @return a stream of all block materials that can be considered to be used for stacked blocks
-     */
     public static List<Material> getPossibleStackableBlockMaterials() {
         return Arrays.stream(Material.values())
                 .filter(x -> !x.isLegacy())
@@ -189,7 +147,7 @@ public final class StackerUtils {
                 .filter(x -> !Tag.CORAL_PLANTS.isTagged(x))
                 .filter(x -> !Tag.SLABS.isTagged(x))
                 .filter(x -> !Tag.BANNERS.isTagged(x))
-                .filter(x -> !x.name().endsWith("_WALL")) // Tags for these don't exist in older versions
+                .filter(x -> !x.name().endsWith("_WALL"))
                 .filter(x -> !x.name().endsWith("_PRESSURE_PLATE"))
                 .sorted(Comparator.comparing(Enum::name)).toList();
     }
@@ -205,12 +163,6 @@ public final class StackerUtils {
         };
     }
 
-    /**
-     * Checks if a Material can not be passed through
-     *
-     * @param material The Material to check
-     * @return true if the Material can be passed through, false otherwise
-     */
     public static boolean isOccluding(Material material) {
         if (material.name().contains("GLASS")
                 || material.name().endsWith("_STAINED_GLASS_PANE")
@@ -225,12 +177,6 @@ public final class StackerUtils {
         };
     }
 
-    /**
-     * Checks if a Material is air
-     *
-     * @param material The Material to check
-     * @return true if the Material is a type of air
-     */
     public static boolean isAir(Material material) {
         return switch (material) {
             case AIR, CAVE_AIR, VOID_AIR -> true;
@@ -238,14 +184,8 @@ public final class StackerUtils {
         };
     }
 
-    /**
-     * Formats a number to a string with a number grouping separator
-     *
-     * @param value The numerical value to format
-     * @return The formatted string
-     */
     public static String formatNumber(long value) {
-        return formatter.format(value);
+        return THREAD_FORMATTERS.get().get().format(value);
     }
 
     public static String formatTicksAsTime(long value) {
@@ -260,16 +200,6 @@ public final class StackerUtils {
         }
     }
 
-    /**
-     * Gets an integer value from a Permissible's permissions, picking the highest value out of the ones available.
-     * The lowerbound will be the lowest the value can possibly be. To use, pass in a permission such as
-     * "example.permission" and the integer value will be located at "example.permission.<#>"
-     *
-     * @param permissible The Permissible
-     * @param permission The permission prefix
-     * @param lowerBound The lowerbound of the value
-     * @return the highest value found within the Permissible's permissions
-     */
     public static int getPermissionDefinableValue(Permissible permissible, String permission, int lowerBound) {
         int amount = lowerBound;
         for (PermissionAttachmentInfo info : permissible.getEffectivePermissions()) {
@@ -291,7 +221,23 @@ public final class StackerUtils {
         String separator = RoseStacker.getInstance().getManager(LocaleManager.class).getLocaleMessage("number-separator");
         DecimalFormatSymbols symbols = DecimalFormatSymbols.getInstance();
         symbols.setGroupingSeparator(!separator.isEmpty() ? separator.charAt(0) : ',');
-        formatter = new DecimalFormat("#,##0", symbols);
+        formatterSymbols = symbols;
+        formatterGeneration++;
+    }
+
+    private static final class CachedFormatter {
+
+        private int generation = -1;
+        private DecimalFormat format;
+
+        private DecimalFormat get() {
+            if (this.generation != formatterGeneration) {
+                this.format = new DecimalFormat("#,##0", formatterSymbols);
+                this.generation = formatterGeneration;
+            }
+            return this.format;
+        }
+
     }
 
     public static int getLuckLevel(Player player) {

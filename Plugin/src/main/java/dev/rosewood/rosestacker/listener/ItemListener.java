@@ -70,7 +70,6 @@ public class ItemListener implements Listener {
         if (itemStackSettings != null && !itemStackSettings.isStackingEnabled())
             return;
 
-        // We will handle all item merging ourselves, thank you very much
         event.setCancelled(true);
     }
 
@@ -102,8 +101,7 @@ public class ItemListener implements Listener {
         } else if (entity instanceof Villager villager) {
             inventory = villager.getInventory();
         } else if (event.getEntityType() == EntityType.DOLPHIN) {
-            // Only stop the dolphin from picking up the item if it's larger than a normal item would be, otherwise
-            // cancel the event, give the dolphin an item of max normal stack size, and reduce the stacked item size
+
             if (stackedItem.getStackSize() > maxStack) {
                 ItemStack clone = event.getItem().getItemStack().clone();
                 clone.setAmount(maxStack);
@@ -112,14 +110,13 @@ public class ItemListener implements Listener {
                 if (equipment != null)
                     equipment.setItemInMainHand(clone);
 
-                // Stun the item temporarily to avoid it getting instantly stacked back into
                 stackedItem.getItem().setPickupDelay(20);
 
                 event.setCancelled(true);
             }
             return;
         } else if (NMSUtil.getVersionNumber() >= 19 && entity instanceof Allay allay) {
-            // Similar to dolphin logic
+
             int pickedUpAmount = Math.min(maxStack, stackedItem.getStackSize()) - event.getRemaining();
             if (stackedItem.getStackSize() > maxStack) {
                 ItemStack clone = event.getItem().getItemStack().clone();
@@ -134,7 +131,7 @@ public class ItemListener implements Listener {
             this.stackManager.splitItemStack(stackedItem, 1);
             return;
         } else {
-            // Only pick up one item
+
             this.stackManager.splitItemStack(stackedItem, 1);
             event.setCancelled(true);
 
@@ -149,7 +146,6 @@ public class ItemListener implements Listener {
             return;
         }
 
-        // This only runs for unvanished players and villagers
         if (this.applyInventoryItemPickup(inventory, stackedItem, entity))
             event.setCancelled(true);
     }
@@ -176,7 +172,7 @@ public class ItemListener implements Listener {
             }
 
             if (holder instanceof Container container)
-                container.update(); // Fix comparators not updating for single-slot changes
+                container.update();
 
             event.setCancelled(true);
         }
@@ -189,22 +185,12 @@ public class ItemListener implements Listener {
             event.setResult(null);
     }
 
-    /**
-     * Applies a stacked item pickup to an inventory
-     *
-     * @param inventory The inventory to apply to
-     * @param stackedItem The stacked item to pick up
-     * @param eventEntity The entity picking up the item, or null
-     * @return true if the pickup event should be cancelled, otherwise false
-     */
     private boolean applyInventoryItemPickup(Inventory inventory, StackedItem stackedItem, Entity eventEntity) {
         ItemStack target = stackedItem.getItem().getItemStack();
         int maxStackSize = target.getMaxStackSize();
 
-        // Check how much space the inventory has for the new items
         int inventorySpace = this.getAmountAvailable(inventory, target);
 
-        // Just let them pick it up and remove the item if it will all fit
         if (inventorySpace >= stackedItem.getStackSize() && stackedItem.getStackSize() <= maxStackSize) {
             this.stackManager.removeItemStack(stackedItem);
             return false;
@@ -220,7 +206,6 @@ public class ItemListener implements Listener {
         } else {
             stackedItem.setStackSize(stackedItem.getStackSize() - amount);
 
-            // Play a pickup sound since one won't naturally play
             if (eventEntity instanceof Player)
                 eventEntity.getWorld().playSound(eventEntity.getLocation(), Sound.ENTITY_ITEM_PICKUP, 0.2F, (float) (1 + Math.random()));
 
@@ -230,19 +215,11 @@ public class ItemListener implements Listener {
         return false;
     }
 
-    /**
-     * Gets the amount of item spaces that are available in an inventory for a given ItemStack
-     *
-     * @param inventory The inventory to check
-     * @param target The target item type
-     * @return the number of available item spaces available
-     */
     private int getAmountAvailable(Inventory inventory, ItemStack target) {
         int maxStackSize = target.getMaxStackSize();
 
         int inventorySpace = 0;
 
-        // Check player offhand slot first
         if (inventory instanceof PlayerInventory playerInventory) {
             ItemStack offhandStack = playerInventory.getItemInOffHand();
             if (offhandStack.isSimilar(target))
@@ -262,17 +239,9 @@ public class ItemListener implements Listener {
         return inventorySpace;
     }
 
-    /**
-     * Adds a certain number of an item stack to an inventory
-     *
-     * @param inventory The Inventory to add items to
-     * @param target The target ItemStack type to add
-     * @param amount The amount of the ItemStack to add
-     */
     private void addItemStackAmountToInventory(Inventory inventory, ItemStack target, int amount) {
         List<ItemStack> toAdd = new ArrayList<>();
 
-        // Prioritize the offhand slot
         if (inventory instanceof PlayerInventory playerInventory) {
             ItemStack itemStack = playerInventory.getItemInOffHand();
             if (itemStack.isSimilar(target)) {
@@ -285,7 +254,6 @@ public class ItemListener implements Listener {
             }
         }
 
-        // Handle the rest
         while (amount > 0) {
             ItemStack newItemStack = target.clone();
             int toTake = Math.min(amount, target.getMaxStackSize());

@@ -65,7 +65,7 @@ public class MobSpawningMethod implements SpawningMethod {
     @Override
     public void spawn(StackedSpawner stackedSpawner, boolean onlyCheckConditions) {
         if (NMSUtil.isFolia() && !FoliaCompat.canUseLocation(stackedSpawner.getLocation())) {
-            // Folia: vanilla ticks spawners on the owning region already; anything else hops there
+
             Location spawnerLocation = stackedSpawner.getLocation();
             ThreadUtils.runTaskAtLocation(spawnerLocation, () -> this.spawn(stackedSpawner, onlyCheckConditions));
             return;
@@ -75,10 +75,8 @@ public class MobSpawningMethod implements SpawningMethod {
         SpawnerStackSettings stackSettings = stackedSpawner.getStackSettings();
         EntityStackSettings entityStackSettings = RoseStacker.getInstance().getManager(StackSettingManager.class).getEntityStackSettings(this.entityType);
 
-        // Mob spawning logic
         List<ConditionTag> spawnRequirements = new ArrayList<>(stackSettings.getSpawnRequirements());
 
-        // Check general spawner conditions
         List<ConditionTag> perSpawnConditions = spawnRequirements.stream().filter(ConditionTag::isRequiredPerSpawn).toList();
         spawnRequirements.removeAll(perSpawnConditions);
 
@@ -88,7 +86,6 @@ public class MobSpawningMethod implements SpawningMethod {
 
         boolean passedSpawnerChecks = invalidSpawnConditions.isEmpty();
 
-        // Spawn the mobs
         int spawnAmount;
         if (SettingKey.SPAWNER_SPAWN_COUNT_STACK_SIZE_RANDOMIZED.get()) {
             if (stackSettings.getSpawnCountStackSizeMultiplier() != -1) {
@@ -104,7 +101,7 @@ public class MobSpawningMethod implements SpawningMethod {
         StackManager stackManager = RoseStacker.getInstance().getManager(StackManager.class);
 
         Runnable spawnTask = () -> {
-            // Make sure the chunk is still loaded
+
             if (!stackedSpawner.getWorld().isChunkLoaded(stackedSpawner.getLocation().getBlockX() >> 4, stackedSpawner.getLocation().getBlockZ() >> 4))
                 return;
 
@@ -120,25 +117,26 @@ public class MobSpawningMethod implements SpawningMethod {
                 desiredLocations *= 4;
 
             List<ConditionTag> unmetConditions = new ArrayList<>(perSpawnConditions.size());
+            Location spawnerLocation = stackedSpawner.getLocation();
             while (attempts <= maxFailedSpawnAttempts) {
                 int xOffset = this.random.nextInt(spawnRange * 2 + 1) - spawnRange;
                 int yOffset = !SettingKey.SPAWNER_USE_VERTICAL_SPAWN_RANGE.get() ? this.random.nextInt(3) - 1 : this.random.nextInt(spawnRange * 2 + 1) - spawnRange;
                 int zOffset = this.random.nextInt(spawnRange * 2 + 1) - spawnRange;
 
-                Location spawnLocation = stackedSpawner.getLocation().clone().add(xOffset + 0.5, yOffset, zOffset + 0.5);
+                Location spawnLocation = spawnerLocation.clone().add(xOffset + 0.5, yOffset, zOffset + 0.5);
                 if (invalidLocations.containsKey(spawnLocation)) {
-                    // Decrease max failed spawn attempts if the location is invalid to avoid spinning forever
+
                     maxFailedSpawnAttempts--;
                     continue;
                 }
 
                 if (NMSUtil.isFolia() && !FoliaCompat.canUseLocation(spawnLocation)) {
-                    // Spawn candidate sits in a region we don't own (boundary); pick another one
+
                     maxFailedSpawnAttempts--;
                     continue;
                 }
 
-                Block target = stackedSpawner.getLocation().clone().add(xOffset, yOffset, zOffset).getBlock();
+                Block target = spawnLocation.getBlock();
 
                 unmetConditions.clear();
                 boolean invalid = false;
@@ -215,11 +213,11 @@ public class MobSpawningMethod implements SpawningMethod {
                 }
 
                 if (!onlyCheckConditions) {
-                    // Spawn particles indicating the spawn did not occur
+
                     stackedSpawner.getWorld().spawnParticle(VersionUtils.SMOKE, stackedSpawner.getLocation().clone().add(0.5, 0.5, 0.5), 50, 0.5, 0.5, 0.5, 0);
                 }
             } else {
-                // Spawn particles indicating the spawn occurred
+
                 stackedSpawner.getWorld().spawnParticle(Particle.FLAME, stackedSpawner.getLocation().clone().add(0.5, 0.5, 0.5), 50, 0.5, 0.5, 0.5, 0);
                 ThreadUtils.runSync(stackedSpawner.getLocation(), () -> {
                     if (stackedSpawner.getBlock().getType() == Material.SPAWNER)
@@ -229,8 +227,7 @@ public class MobSpawningMethod implements SpawningMethod {
         };
 
         if (NMSUtil.isFolia()) {
-            // Folia: spawn condition checks read blocks/entities, which is only legal on the spawner's own
-            // region thread (where vanilla ticks the spawner anyway) - async spawning is not possible
+
             spawnTask.run();
         } else if (SettingKey.SPAWNER_SPAWN_ASYNC.get()) {
             ThreadUtils.runAsync(spawnTask);
@@ -254,7 +251,7 @@ public class MobSpawningMethod implements SpawningMethod {
 
         List<Location> possibleLocations = new ArrayList<>(locations);
         int finalSpawnAmount = spawnAmount;
-        ThreadUtils.runSync(stackedSpawner.getLocation(), () -> { // No poof particles to show where the mobs spawn with this setting, they immediately try stacking and are entirely unpredictable
+        ThreadUtils.runSync(stackedSpawner.getLocation(), () -> {
             NMSHandler nmsHandler = NMSAdapter.getHandler();
             for (int i = 0; i < finalSpawnAmount; i++) {
                 if (locations.isEmpty())
@@ -262,7 +259,7 @@ public class MobSpawningMethod implements SpawningMethod {
 
                 Location location = possibleLocations.get(this.random.nextInt(possibleLocations.size()));
                 if (NMSUtil.isFolia() && !FoliaCompat.canUseLocation(location))
-                    continue; // Region boundary shifted since the candidate was chosen
+                    continue;
 
                 if (NMSUtil.isPaper()) {
                     var result = PreCreatureSpawnEventHelper.call(location, this.entityType, CreatureSpawnEvent.SpawnReason.SPAWNER);
@@ -283,7 +280,6 @@ public class MobSpawningMethod implements SpawningMethod {
 
                 nmsHandler.spawnExistingEntity(entity, CreatureSpawnEvent.SpawnReason.SPAWNER, bypassRegions);
 
-                // Nudge the entities a little so they unstack easier
                 entity.setVelocity(Vector.getRandom().subtract(new Vector(0.5, 0.5, 0.5)).multiply(0.01));
             }
         });
@@ -324,6 +320,7 @@ public class MobSpawningMethod implements SpawningMethod {
         Set<StackedEntity> spawnedStacks = new HashSet<>();
         List<StackedEntity> newStacks = new ArrayList<>();
         NMSHandler nmsHandler = NMSAdapter.getHandler();
+        Map<StackedEntity, Boolean> regionAllowance = new HashMap<>();
 
         for (int i = spawnAmount; i > 0; i--) {
             Location location = possibleLocations.isEmpty() ? stackedSpawner.getLocation() : possibleLocations.get(this.random.nextInt(possibleLocations.size()));
@@ -331,7 +328,7 @@ public class MobSpawningMethod implements SpawningMethod {
                 case NBT -> {
                     StackedEntity newStack = new StackedEntity(this.createNewEntity(nmsHandler, location, stackedSpawner, stackManager, entityStackSettings));
                     Optional<StackedEntity> matchingEntity = nearbyStackedEntities.stream().filter(x ->
-                            WorldGuardHook.testLocation(x.getLocation()) && entityStackSettings.testCanStackWith(x, newStack, false, true)).findAny();
+                            regionAllowance.computeIfAbsent(x, e -> WorldGuardHook.testLocation(e.getLocation())) && entityStackSettings.testCanStackWith(x, newStack, false, true)).findAny();
                     if (matchingEntity.isPresent()) {
                         matchingEntity.get().increaseStackSize(newStack.getEntity(), false);
                         modifiedStacks.add(matchingEntity.get());
@@ -348,9 +345,9 @@ public class MobSpawningMethod implements SpawningMethod {
 
                 case SIMPLE -> {
                     Optional<StackedEntity> matchingEntity = nearbyStackedEntities.stream().filter(x ->
-                            WorldGuardHook.testLocation(x.getLocation()) && entityStackSettings.testCanStackWith(x, x, false, true)).findAny();
+                            regionAllowance.computeIfAbsent(x, e -> WorldGuardHook.testLocation(e.getLocation())) && entityStackSettings.testCanStackWith(x, x, false, true)).findAny();
                     if (matchingEntity.isPresent()) {
-                        // Increase stack size by as much as we can
+
                         int amountToIncrease = Math.min(i, entityStackSettings.getMaxStackSize() - matchingEntity.get().getStackSize());
                         matchingEntity.get().increaseStackSize(amountToIncrease, false);
                         modifiedStacks.add(matchingEntity.get());
@@ -376,7 +373,7 @@ public class MobSpawningMethod implements SpawningMethod {
                 LivingEntity entity = stackedEntity.getEntity();
 
                 if (NMSUtil.isFolia() && !FoliaCompat.canUseLocation(entity.getLocation()))
-                    continue; // Region boundary shifted since the spawn candidate was chosen
+                    continue;
 
                 if (NMSUtil.isPaper()) {
                     var result = PreCreatureSpawnEventHelper.call(entity.getLocation(), this.entityType, CreatureSpawnEvent.SpawnReason.SPAWNER);
@@ -403,7 +400,6 @@ public class MobSpawningMethod implements SpawningMethod {
             }
             stackManager.setEntityStackingTemporarilyDisabled(false);
 
-            // Spawn particles for new entities and update nametags
             for (StackedEntity entity : newStacks) {
                 entity.updateDisplay();
                 World world = entity.getLocation().getWorld();

@@ -144,14 +144,13 @@ public class EntityListener implements Listener {
             return;
 
         Runnable task = () -> {
-            // Try to immediately stack everything except bees from hives and built entities due to them duplicating
+
             this.rosePlugin.getManager(EntityCacheManager.class).preCacheEntity(entity);
             this.stackManager.createEntityStack(entity, !DELAYED_SPAWN_REASONS.contains(event.getSpawnReason()));
 
             PersistentDataUtils.applyDisabledAi(entity);
         };
 
-        // Delay stacking by 1 tick for spawn eggs due to an egg duplication issue
         if (event.getSpawnReason() == CreatureSpawnEvent.SpawnReason.SPAWNER_EGG) {
             ThreadUtils.runSync(entity, task);
         } else {
@@ -195,12 +194,10 @@ public class EntityListener implements Listener {
         }
 
         if (EntityUtils.hasSpawnerSpawnReason(entity)) {
-            // Only skip when RoseStacker already tagged this mob, checking isSpawnedFromSpawner here would
-            // always be true because it also accepts the spawn reason we just matched on
+
             if (PersistentDataUtils.isTaggedSpawnedFromSpawner(entity))
                 return;
 
-            // If we haven't already handled this mob as being from a spawner, handle it now
             PersistentDataUtils.tagSpawnedFromSpawner(entity);
 
             SpawnerStackSettings stackSettings = this.stackSettingManager.getSpawnerStackSettings(entity.getType());
@@ -211,7 +208,7 @@ public class EntityListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onEntityTarget(EntityTargetEvent event) {
-        // Withers can still target enitites due to custom boss AI, so prevent them from targeting when AI is disabled
+
         Entity entity = event.getEntity();
         if (!(entity instanceof LivingEntity))
             return;
@@ -224,16 +221,16 @@ public class EntityListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onEntityTeleport(EntityTeleportEvent event) {
-        // Endermen can still target enitites due to custom dodging AI, so prevent them from teleporting when AI is disabled
+
         if (event.getEntityType() == EntityType.ENDERMAN && PersistentDataUtils.isAiDisabled((Enderman) event.getEntity()))
             event.setCancelled(true);
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onEntityDrinkPotion(EntityPotionEffectEvent event) {
-        // Prevent mobs (ex: witches, wandering traders, etc) from drinking potions when AI is disabled
+
         if (event.getCause() == Cause.POTION_DRINK) {
-            try { // The return type of getEntity was changed from Entity to LivingEntity on Paper in 26.2 and can cause a NoSuchMethodError
+            try {
                 LivingEntity entity = (LivingEntity) entityPotionEffectEvent_getEntity.invoke(event);
 
                 if (PersistentDataUtils.isAiDisabled(entity))
@@ -276,7 +273,7 @@ public class EntityListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onEntityDamageByEntity(EntityDamageByEntityEvent event) {
-        // Prevent guardians with disabled AI from spiking their attacker
+
         if (event.getEntity().getType() == EntityType.PLAYER
                 && (event.getDamager() instanceof Guardian || event.getDamager().getType() == EntityType.SLIME || event.getDamager().getType() == EntityType.MAGMA_CUBE || event.getDamager().getType().name().equals("SULFUR_CUBE"))
                 && PersistentDataUtils.isAiDisabled((LivingEntity) event.getDamager())) {
@@ -323,14 +320,13 @@ public class EntityListener implements Listener {
 
         List<LivingEntity> killedEntities = stackedEntity.getDataStorage().removeIf(internal -> {
             if (internal.getHealth() - damage <= 0) {
-                return true; // Don't set the health below 0, as that will trigger the death event which we want to avoid
+                return true;
             } else {
                 internal.setHealth(internal.getHealth() - damage);
                 return false;
             }
         });
 
-        // Only try dropping loot if something actually died
         if (!killedEntities.isEmpty()) {
             stackedEntity.dropPartialStackLoot(killedEntities);
 
@@ -346,7 +342,6 @@ public class EntityListener implements Listener {
         if (event instanceof EntityCombustByBlockEvent || event instanceof EntityCombustByEntityEvent || !(entity instanceof LivingEntity))
             return;
 
-        // Don't allow mobs to naturally burn in the daylight if their AI is disabled
         if (PersistentDataUtils.isAiDisabled((LivingEntity) entity) && !SettingKey.SPAWNER_DISABLE_MOB_AI_OPTIONS_UNDEAD_BURN_IN_DAYLIGHT.get())
             event.setCancelled(true);
     }
@@ -391,7 +386,6 @@ public class EntityListener implements Listener {
             return;
         }
 
-        // Should we kill the entire stack at once?
         if (event != null && stackedEntity.isEntireStackKilledOnDeath()) {
             stackedEntity.killEntireStack(event);
             return;
@@ -399,7 +393,7 @@ public class EntityListener implements Listener {
 
         Vector previousVelocity = entity.getVelocity().clone();
         Runnable task = () -> {
-            // Should we kill multiple entities?
+
             if (SettingKey.ENTITY_MULTIKILL_ENABLED.get()) {
                 int killAmount = StackedEntity.getNextMultikillAmount(entity, stackSize);
                 if (killAmount >= stackSize) {
@@ -408,7 +402,7 @@ public class EntityListener implements Listener {
                     stackedEntity.killPartialStack(event, killAmount);
                 }
             } else {
-                // Decrease stack size by 1
+
                 stackedEntity.decreaseStackSize();
             }
 
@@ -470,7 +464,6 @@ public class EntityListener implements Listener {
             EntityDataEntry serialized = EntityDataEntry.createFromEntityNBT(transformedEntity);
             event.setCancelled(true);
 
-            // Handle mooshroom shearing
             if (entityType == VersionUtils.MOOSHROOM) {
                 int mushroomsDropped = 5;
                 EntityStackSettings mooshroomStackSettings = this.stackSettingManager.getEntityStackSettings(entityType);
@@ -505,13 +498,13 @@ public class EntityListener implements Listener {
                 newStack.updateDisplay();
             });
         } else {
-            // Make sure disabled AI and from spawner properties get transferred
+
             if (aiDisabled)
                 event.getTransformedEntities().stream().map(x -> (LivingEntity) x).forEach(PersistentDataUtils::removeEntityAi);
             if (fromSpawner)
                 event.getTransformedEntities().stream().map(x -> (LivingEntity) x).forEach(newStackSettings::applySpawnerSpawnedProperties);
 
-            if (event.getTransformReason() == TransformReason.LIGHTNING) { // Wait for lightning to disappear
+            if (event.getTransformReason() == TransformReason.LIGHTNING) {
                 ThreadUtils.runSyncDelayed(stackedEntity.getEntity(), stackedEntity::decreaseStackSize, 20);
             } else {
                 ThreadUtils.runSync(stackedEntity.getEntity(), stackedEntity::decreaseStackSize);
@@ -550,7 +543,7 @@ public class EntityListener implements Listener {
         event.getItemDrop().remove();
 
         int maxAmount = chickenStackSettings.getSettingValue(EntityStackSettings.CHICKEN_MAX_EGG_STACK_SIZE).getInt();
-        if (maxAmount == 0) // Allow disabling eggs for stacks
+        if (maxAmount == 0)
             return;
 
         int amount = stackedEntity.getStackSize();
@@ -586,7 +579,7 @@ public class EntityListener implements Listener {
         event.getItemDrop().remove();
 
         int maxAmount = snifferStackSettings.getSettingValue(EntityStackSettings.SNIFFER_MAX_DIG_DROPS_STACK_SIZE).getInt();
-        if (maxAmount == 0) // Allow disabling eggs for stacks
+        if (maxAmount == 0)
             return;
 
         int amount = stackedEntity.getStackSize();
@@ -642,7 +635,6 @@ public class EntityListener implements Listener {
         List<ItemStack> drops = new ArrayList<>();
         this.stackManager.setEntityUnstackingTemporarilyDisabled(true);
 
-        // Capture the drop location on the owning region before going async
         Location shearDropLocation = sheepEntity.getLocation();
         shearDropLocation.add(0, sheepEntity.getEyeHeight(), 0);
 
@@ -665,9 +657,6 @@ public class EntityListener implements Listener {
         });
     }
 
-    /**
-     * @return a number between 1 and 3 inclusively
-     */
     private static int getWoolDropAmount() {
         return (int) (Math.random() * 3) + 1;
     }

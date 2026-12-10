@@ -6,9 +6,6 @@ import org.bukkit.World;
 import org.bukkit.event.HandlerList;
 import org.jetbrains.annotations.NotNull;
 
-/**
- * Called when stacked items are to be cleared
- */
 public class ItemStackClearEvent extends StackClearEvent<StackedItem> {
 
     private static final HandlerList HANDLERS = new HandlerList();

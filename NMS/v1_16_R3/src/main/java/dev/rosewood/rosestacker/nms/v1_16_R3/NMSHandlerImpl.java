@@ -102,24 +102,24 @@ import sun.misc.Unsafe;
 @SuppressWarnings("unchecked")
 public class NMSHandlerImpl implements NMSHandler {
 
-    private static Method method_WorldServer_registerEntity; // Method to register an entity into a world
+    private static Method method_WorldServer_registerEntity;
 
-    private static DataWatcherObject<Boolean> value_EntityCreeper_d; // DataWatcherObject that determines if a creeper is ignited, normally private
-    private static Field field_EntityCreeper_fuseTicks; // Field to set the remaining fuse ticks of a creeper, normally private
+    private static DataWatcherObject<Boolean> value_EntityCreeper_d;
+    private static Field field_EntityCreeper_fuseTicks;
 
-    private static Field field_PathfinderGoalSelector_d; // Field to get a PathfinderGoalSelector of an insentient entity, normally private
-    private static Field field_EntityInsentient_lookController; // Field to get the look controller of an insentient entity, normally protected
-    private static Field field_EntityInsentient_moveController; // Field to get the move controller of an insentient entity, normally protected
-    private static Field field_EntityInsentient_jumpController; // Field to get the jump controller of an insentient entity, normally protected
-    private static Field field_EntityLiving_behaviorController; // Field to get the behavior controller of a living entity, normally protected
+    private static Field field_PathfinderGoalSelector_d;
+    private static Field field_EntityInsentient_lookController;
+    private static Field field_EntityInsentient_moveController;
+    private static Field field_EntityInsentient_jumpController;
+    private static Field field_EntityLiving_behaviorController;
 
-    private static Field field_Entity_spawnReason; // Spawn reason field (only on Paper servers, will be null for Spigot)
-    private static AtomicInteger entityCounter; // Atomic integer to generate unique entity IDs, normally private
+    private static Field field_Entity_spawnReason;
+    private static AtomicInteger entityCounter;
 
     private static Unsafe unsafe;
-    private static long field_SpawnerBlockEntity_spawner_offset; // Field offset for modifying SpawnerBlockEntity's spawner field
+    private static long field_SpawnerBlockEntity_spawner_offset;
 
-    private static Field field_AbstractVillager_offers; // Field to get the offers of an AbstractVillager, normally private
+    private static Field field_AbstractVillager_offers;
 
     static {
         try {
@@ -147,7 +147,7 @@ public class NMSHandlerImpl implements NMSHandler {
 
             field_AbstractVillager_offers = ReflectionUtils.getFieldByName(EntityVillagerAbstract.class, "trades");
         } catch (ReflectiveOperationException e) {
-            e.printStackTrace();
+            dev.rosewood.rosestacker.RoseStacker.getInstance().getLogger().log(java.util.logging.Level.WARNING, "An error occurred in the RoseStacker NMS handler", e);
         }
     }
 
@@ -175,10 +175,6 @@ public class NMSHandlerImpl implements NMSHandler {
         return nmsEntity == null ? null : (LivingEntity) nmsEntity.getBukkitEntity();
     }
 
-    /**
-     * Duplicate of {@link EntityTypes#createCreature(WorldServer, NBTTagCompound, IChatBaseComponent, EntityHuman, BlockPosition, EnumMobSpawn, boolean, boolean)}.
-     * Contains a patch to prevent chicken jockeys from spawning and to not play the mob sound upon creation.
-     */
     public <T extends Entity> T createCreature(EntityTypes<T> entityTypes, WorldServer worldserver, NBTTagCompound nbttagcompound, IChatBaseComponent ichatbasecomponent, EntityHuman entityhuman, BlockPosition blockposition, EnumMobSpawn enummobspawn) {
         T newEntity;
         if (entityTypes == EntityTypes.SPIDER) {
@@ -209,7 +205,7 @@ public class NMSHandlerImpl implements NMSHandler {
                         || entityTypes == EntityTypes.ZOMBIE_VILLAGER
                         || entityTypes == EntityTypes.ZOMBIFIED_PIGLIN
                         || entityTypes == EntityTypes.ZOMBIE) {
-                    // Don't allow chicken jockeys to spawn
+
                     groupDataEntity = new EntityZombie.GroupDataZombie(EntityZombie.a(worldserver.getRandom()), false);
                 }
 
@@ -252,7 +248,6 @@ public class NMSHandlerImpl implements NMSHandler {
         if (player == null || entity == null)
             return;
 
-        // Entity state (including the numeric entity id) is only safe on its owning region.
         if (!FoliaCompat.canUseEntity(entity)) {
             ThreadUtils.runOnPrimary(entity, () -> this.updateEntityNameTagForPlayer(player, entity, customName, customNameVisible));
             return;
@@ -267,7 +262,7 @@ public class NMSHandlerImpl implements NMSHandler {
         try {
             entityId = entity.getEntityId();
         } catch (RuntimeException ignored) {
-            return; // Entity was retired or transferred between the ownership check and id lookup.
+            return;
         }
         ThreadUtils.runOnPrimary(player, () -> {
             if (!FoliaCompat.canUseEntity(player) || !player.isOnline())
@@ -282,7 +277,7 @@ public class NMSHandlerImpl implements NMSHandler {
                 PacketPlayOutEntityMetadata packetPlayOutEntityMetadata = new PacketPlayOutEntityMetadata(entityId, new DataWatcherWrapper(dataWatchers), false);
                 ((CraftPlayer) player).getHandle().playerConnection.sendPacket(packetPlayOutEntityMetadata);
             } catch (Exception e) {
-                e.printStackTrace();
+                dev.rosewood.rosestacker.RoseStacker.getInstance().getLogger().log(java.util.logging.Level.WARNING, "An error occurred in the RoseStacker NMS handler", e);
             }
         });
     }
@@ -292,7 +287,6 @@ public class NMSHandlerImpl implements NMSHandler {
         if (player == null || entity == null)
             return;
 
-        // Entity state (including the numeric entity id) is only safe on its owning region.
         if (!FoliaCompat.canUseEntity(entity)) {
             ThreadUtils.runOnPrimary(entity, () -> this.updateEntityNameTagVisibilityForPlayer(player, entity, customNameVisible));
             return;
@@ -307,7 +301,7 @@ public class NMSHandlerImpl implements NMSHandler {
         try {
             entityId = entity.getEntityId();
         } catch (RuntimeException ignored) {
-            return; // Entity was retired or transferred between the ownership check and id lookup.
+            return;
         }
         ThreadUtils.runOnPrimary(player, () -> {
             if (!FoliaCompat.canUseEntity(player) || !player.isOnline())
@@ -318,7 +312,7 @@ public class NMSHandlerImpl implements NMSHandler {
                 PacketPlayOutEntityMetadata packetPlayOutEntityMetadata = new PacketPlayOutEntityMetadata(entityId, new DataWatcherWrapper(dataItems), false);
                 ((CraftPlayer) player).getHandle().playerConnection.sendPacket(packetPlayOutEntityMetadata);
             } catch (Exception e) {
-                e.printStackTrace();
+                dev.rosewood.rosestacker.RoseStacker.getInstance().getLogger().log(java.util.logging.Level.WARNING, "An error occurred in the RoseStacker NMS handler", e);
             }
         });
     }
@@ -331,7 +325,7 @@ public class NMSHandlerImpl implements NMSHandler {
         try {
             field_EntityCreeper_fuseTicks.set(entityCreeper, entityCreeper.maxFuseTicks);
         } catch (IllegalAccessException e) {
-            e.printStackTrace();
+            dev.rosewood.rosestacker.RoseStacker.getInstance().getLogger().log(java.util.logging.Level.WARNING, "An error occurred in the RoseStacker NMS handler", e);
         }
     }
 
@@ -344,7 +338,6 @@ public class NMSHandlerImpl implements NMSHandler {
         try {
             EntityInsentient insentient = (EntityInsentient) nmsEntity;
 
-            // Remove all goal AI other than floating in water
             Set<PathfinderGoalWrapped> goals = (Set<PathfinderGoalWrapped>) field_PathfinderGoalSelector_d.get(insentient.goalSelector);
             Iterator<PathfinderGoalWrapped> goalsIterator = goals.iterator();
             while (goalsIterator.hasNext()) {
@@ -355,13 +348,10 @@ public class NMSHandlerImpl implements NMSHandler {
                 goalsIterator.remove();
             }
 
-            // Remove all targetting AI
             ((Set<PathfinderGoalWrapped>) field_PathfinderGoalSelector_d.get(insentient.targetSelector)).clear();
 
-            // Forget any existing targets
             insentient.setGoalTarget(null);
 
-            // Remove controllers
             field_EntityInsentient_lookController.set(insentient, new ControllerLook(insentient) {
                 public void a() {}
             });
@@ -375,7 +365,7 @@ public class NMSHandlerImpl implements NMSHandler {
             }
             field_EntityLiving_behaviorController.set(insentient, new BehaviorController(List.of(), List.of(), ImmutableList.of(), () -> BehaviorController.b(List.of(), List.of())));
         } catch (ReflectiveOperationException ex) {
-            ex.printStackTrace();
+            dev.rosewood.rosestacker.RoseStacker.getInstance().getLogger().log(java.util.logging.Level.WARNING, "An error occurred in the RoseStacker NMS handler", ex);
         }
     }
 
@@ -529,25 +519,23 @@ public class NMSHandlerImpl implements NMSHandler {
     }
 
     public void saveEntityToTag(LivingEntity livingEntity, NBTTagCompound compoundTag) {
-        // Async villager "fix", if the trades aren't loaded yet force them to save as empty, they will get loaded later
+
         if (livingEntity instanceof AbstractVillager) {
             try {
                 EntityVillagerAbstract villager = ((CraftAbstractVillager) livingEntity).getHandle();
 
-                // Set the trades to empty if they are null to prevent trades from generating during the saveWithoutId call
                 boolean bypassTrades = field_AbstractVillager_offers.get(villager) == null;
                 if (bypassTrades)
                     field_AbstractVillager_offers.set(villager, new MerchantRecipeList());
 
                 ((CraftLivingEntity) livingEntity).getHandle().save(compoundTag);
 
-                // Restore the offers back to null and make sure nothing is written to the NBT
                 if (bypassTrades) {
                     field_AbstractVillager_offers.set(villager, null);
                     compoundTag.remove("Offers");
                 }
             } catch (ReflectiveOperationException e) {
-                e.printStackTrace();
+                dev.rosewood.rosestacker.RoseStacker.getInstance().getLogger().log(java.util.logging.Level.WARNING, "An error occurred in the RoseStacker NMS handler", e);
             }
         } else {
             ((CraftLivingEntity) livingEntity).getHandle().save(compoundTag);
@@ -558,7 +546,7 @@ public class NMSHandlerImpl implements NMSHandler {
         try {
             method_WorldServer_registerEntity.invoke(world, entity);
         } catch (ReflectiveOperationException e) {
-            e.printStackTrace();
+            dev.rosewood.rosestacker.RoseStacker.getInstance().getLogger().log(java.util.logging.Level.WARNING, "An error occurred in the RoseStacker NMS handler", e);
         }
     }
 

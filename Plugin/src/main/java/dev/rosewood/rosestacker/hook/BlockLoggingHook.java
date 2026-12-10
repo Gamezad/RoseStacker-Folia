@@ -23,9 +23,6 @@ public class BlockLoggingHook {
 
     private static Boolean insightsEnabled;
 
-    /**
-     * @return true if CoreProtect is enabled, false otherwise
-     */
     public static boolean coreProtectEnabled() {
         if (!SettingKey.MISC_COREPROTECT_LOGGING.get())
             return false;
@@ -42,9 +39,6 @@ public class BlockLoggingHook {
         }
     }
 
-    /**
-     * @return true if LogBlock is enabled, false otherwise
-     */
     public static boolean logBlockEnabled() {
         if (!SettingKey.MISC_LOGBLOCK_LOGGING.get())
             return false;
@@ -66,9 +60,6 @@ public class BlockLoggingHook {
         }
     }
 
-    /**
-     * @return true if Insights is enabled, false otherwise
-     */
     public static boolean insightsEnabled() {
         if (!SettingKey.MISC_INSIGHTS_LOGGING.get())
             return false;
@@ -79,12 +70,6 @@ public class BlockLoggingHook {
         return insightsEnabled = Bukkit.getPluginManager().getPlugin("Insights") != null;
     }
 
-    /**
-     * Records a block place
-     *
-     * @param player The Player that placed the block
-     * @param block The Block that was placed
-     */
     public static void recordBlockPlace(Player player, Block block) {
         if (coreProtectEnabled()) {
             Material type = block.getType();
@@ -103,12 +88,6 @@ public class BlockLoggingHook {
             InsightsHook.modifyBlockAmount(block, 1);
     }
 
-    /**
-     * Records a block break
-     *
-     * @param player The Player that broke the block
-     * @param block The Block that was broken
-     */
     public static void recordBlockBreak(Player player, Block block) {
         if (coreProtectEnabled()) {
             Material type = block.getType();

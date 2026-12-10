@@ -55,7 +55,6 @@ public class InteractListener implements Listener {
         if (stackManager.isAreaDisabled(clickedBlock.getLocation()))
             return;
 
-        // Handle spawner conversion before we try to spawn entities
         if (stackManager.isSpawnerStackingEnabled()
                 && clickedBlock.getType() == Material.SPAWNER
                 && ItemUtils.isSpawnEgg(item.getType())
@@ -81,7 +80,7 @@ public class InteractListener implements Listener {
 
             StackedSpawner stackedSpawner = stackManager.getStackedSpawner(clickedBlock);
             if (stackedSpawner == null) {
-                // Let vanilla handle the interaction instead
+
                 if (onlyConvertEmpty && ((CreatureSpawner) clickedBlock.getState()).getSpawnedType() != null)
                     event.setCancelled(true);
                 return;
@@ -94,7 +93,7 @@ public class InteractListener implements Listener {
 
             SpawnerType newType = SpawnerType.of(entityType);
             if (newType.equals(stackedSpawner.getSpawnerTile().getSpawnerType())) {
-                // Don't allow converting spawners if it's the exact same type... that just wastes spawn eggs
+
                 event.setCancelled(true);
                 return;
             }
@@ -104,7 +103,7 @@ public class InteractListener implements Listener {
             boolean preventSameTypeInRange = SettingKey.SPAWNER_AUTO_STACK_PREVENT_SAME_TYPE_IN_RANGE.get();
             boolean preventMultipleInRange = SettingKey.SPAWNER_AUTO_STACK_PREVENT_MULTIPLE_IN_RANGE.get();
             boolean useAutoStack = autoStackRange > 0 || autoStackChunk;
-            if (useAutoStack && (preventSameTypeInRange || preventMultipleInRange)) { // Prevent converting if another spawner of the same type is nearby
+            if (useAutoStack && (preventSameTypeInRange || preventMultipleInRange)) {
                 BlockListener.SearchNearbySpawnersResult searchResult = BlockListener.searchNearbySpawners(clickedBlock, 0, newType, stackManager);
 
                 if (searchResult.spawnerSameType() != null && preventSameTypeInRange) {
@@ -143,7 +142,7 @@ public class InteractListener implements Listener {
         }
 
         Location spawnLocation = clickedBlock.getRelative(event.getBlockFace()).getLocation();
-        spawnLocation.add(0.5, 0, 0.5); // Center on block
+        spawnLocation.add(0.5, 0, 0.5);
 
         if (this.spawnEntities(null, spawnLocation, item) && clickedBlock.getType() != Material.SPAWNER) {
             ItemUtils.takeItems(1, event.getPlayer(), event.getHand());

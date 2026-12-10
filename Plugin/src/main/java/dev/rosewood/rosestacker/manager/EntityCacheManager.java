@@ -38,7 +38,11 @@ public class EntityCacheManager extends Manager {
 
     @Override
     public void reload() {
-        // On Folia chunks are kept fresh by StackingThread's region-owned chunk maintenance tasks instead
+        if (this.refreshTask != null) {
+            this.refreshTask.cancel();
+            this.refreshTask = null;
+        }
+
         if (FoliaCompat.isFolia())
             return;
 
@@ -55,14 +59,18 @@ public class EntityCacheManager extends Manager {
         }
     }
 
-    /**
-     * Gets nearby entities from cache
-     *
-     * @param center The center of the area to check
-     * @param radius The radius to check around
-     * @param predicate Conditions to be met
-     * @return A Set of nearby entities
-     */
+    public void removeChunk(World world, int chunkX, int chunkZ) {
+        String worldName = world.getName();
+        int minY = world.getMinHeight() >> 4;
+        int maxY = world.getMaxHeight() >> 4;
+        for (int y = minY; y <= maxY; y++)
+            this.entityCache.remove(new ChunkLocation(worldName, chunkX, y, chunkZ));
+    }
+
+    public void removeWorld(World world) {
+        this.entityCache.keySet().removeIf(x -> x.world().equals(world.getName()));
+    }
+
     public Collection<Entity> getNearbyEntities(Location center, double radius, Predicate<Entity> predicate) {
         Set<Entity> nearbyEntities = new HashSet<>();
         World world = center.getWorld();
@@ -85,7 +93,7 @@ public class EntityCacheManager extends Manager {
         int minZ = (int) boundingBox.getMinZ() >> 4;
         int maxZ = (int) boundingBox.getMaxZ() >> 4;
 
-        Location location = center.clone(); // re-use location object to dump positions so we aren't constantly remaking Location objects
+        Location location = center.clone();
         for (int x = minX; x <= maxX; x++) {
             for (int y = minY; y <= maxY; y++) {
                 for (int z = minZ; z <= maxZ; z++) {
@@ -104,7 +112,7 @@ public class EntityCacheManager extends Manager {
     private void filter(Location location, BoundingBox boundingBox, Collection<Entity> entities, Predicate<Entity> predicate, Set<Entity> collector) {
         if (DIRECT_GETTERS) {
             for (Entity entity : entities) {
-                if (!FoliaCompat.canUseEntity(entity)) // Never read another region's entity state on Folia
+                if (!FoliaCompat.canUseEntity(entity))
                     continue;
 
                 if (boundingBox.contains(entity.getX(), entity.getY(), entity.getZ())
@@ -114,13 +122,13 @@ public class EntityCacheManager extends Manager {
             }
         } else {
             for (Entity entity : entities) {
-                if (!FoliaCompat.canUseEntity(entity)) // Never read another region's entity state on Folia
+                if (!FoliaCompat.canUseEntity(entity))
                     continue;
 
                 try {
                     entity.getLocation(location);
                 } catch (Exception e) {
-                    continue; // Entity state became unavailable mid-iteration
+                    continue;
                 }
 
                 if (boundingBox.contains(location.getX(), location.getY(), location.getZ())
@@ -131,13 +139,6 @@ public class EntityCacheManager extends Manager {
         }
     }
 
-    /**
-     * Gets entities in the Chunk of a Location
-     *
-     * @param location The Location of the Chunk
-     * @param predicate Conditions to be met
-     * @return A Set of entities in the chunk
-     */
     public Collection<Entity> getEntitiesInChunk(Location location, Predicate<Entity> predicate) {
         World world = location.getWorld();
         if (world == null)
@@ -157,7 +158,7 @@ public class EntityCacheManager extends Manager {
 
         Set<Entity> nearbyEntities = new HashSet<>();
         for (Entity entity : entities) {
-            if (!FoliaCompat.canUseEntity(entity)) // Never read another region's entity state on Folia
+            if (!FoliaCompat.canUseEntity(entity))
                 continue;
 
             if (predicate.test(entity) && entity.isValid())
@@ -167,13 +168,8 @@ public class EntityCacheManager extends Manager {
         return nearbyEntities;
     }
 
-    /**
-     * Forces an entry into the cache, used for newly spawned entities
-     *
-     * @param entity The entity to cache
-     */
     public void preCacheEntity(Entity entity) {
-        if (!FoliaCompat.canUseEntity(entity) || entity.getType() == VersionUtils.ITEM) // Item stacks use the stack manager's spatial index instead
+        if (!FoliaCompat.canUseEntity(entity) || entity.getType() == VersionUtils.ITEM)
             return;
 
         Location location = entity.getLocation();
@@ -182,16 +178,6 @@ public class EntityCacheManager extends Manager {
         entities.add(entity);
     }
 
-    /**
-     * Rebuilds the cache entries for a single chunk. Only reads entities of that one chunk, so it is safe
-     * (and much cheaper than a full world scan) when called from the region thread that owns the chunk.
-     * Used on Folia in place of the periodic full-world {@link #refresh()}.
-     *
-     * @param world   the world the chunk belongs to
-     * @param chunkX  the chunk x coordinate
-     * @param chunkZ  the chunk z coordinate
-     * @param entities the current entities of the chunk
-     */
     public void refreshChunk(World world, int chunkX, int chunkZ, Collection<Entity> entities) {
         String worldName = world.getName();
         int minY = world.getMinHeight() >> 4;
@@ -253,7 +239,7 @@ public class EntityCacheManager extends Manager {
                 if (type == VersionUtils.ITEM || !type.isAlive() || type == EntityType.PLAYER || type == EntityType.ARMOR_STAND)
                     continue;
 
-                entity.getLocation(location); // re-use location object to dump positions so we aren't constantly remaking Location objects
+                entity.getLocation(location);
                 ChunkLocation chunkLocation = new ChunkLocation(world.getName(), (int) location.getX() >> 4, (int) location.getY() >> 4, (int) location.getZ() >> 4);
                 Collection<Entity> entities = this.entityCache.computeIfAbsent(chunkLocation, k -> this.createCollection());
                 entities.add(entity);
@@ -262,12 +248,9 @@ public class EntityCacheManager extends Manager {
     }
 
     private Collection<Entity> createCollection() {
-        return new LinkedBlockingDeque<>();
+        return ConcurrentHashMap.newKeySet();
     }
 
-    /**
-     * Represents a 16x16x16 chunk in the world
-     */
     private record ChunkLocation(String world, int x, int y, int z) { }
 
 }

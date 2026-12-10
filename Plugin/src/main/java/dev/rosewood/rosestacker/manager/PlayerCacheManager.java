@@ -23,23 +23,8 @@ import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.ItemStack;
 
-/**
- * On Folia, a player's state (position, held items, ...) may only be read from the region that owns
- * the player. Stacking and hologram passes run on the regions that own the stacked entity/spawner, which
- * frequently are <i>not</i> the region owning a nearby player. To avoid reading another region's player
- * state, this manager keeps a lightweight snapshot of every online player updated by a task scheduled on
- * the player's own region. Other passes read these snapshots, which are plain memory and safe to use
- * from any thread.
- * <p>
- * This manager is a no-op when the server is not running Folia.
- *
- * @author Esophose
- */
 public class PlayerCacheManager extends Manager implements Listener, AutoCloseable {
 
-    /**
-     * A thread-safe snapshot of a player's position and held item
-     */
     public static final class PlayerSnapshot {
 
         private final UUID playerId;
@@ -82,12 +67,6 @@ public class PlayerCacheManager extends Manager implements Listener, AutoCloseab
             return this.valid;
         }
 
-        /**
-         * Returns the live Bukkit player reference for scheduling only. Callers must not inspect player
-         * state unless they are running on that player's owning region.
-         *
-         * @return the tracked player, or null if the player has gone offline
-         */
         public Player getPlayer() {
             return this.player;
         }
@@ -120,7 +99,6 @@ public class PlayerCacheManager extends Manager implements Listener, AutoCloseab
         long hologramFrequency = SettingKey.HOLOGRAM_UPDATE_FREQUENCY.get();
         this.updateFrequency = Math.max(5L, Math.min(nametagFrequency, hologramFrequency));
 
-        // (Re)schedule snapshot updates for everyone currently online
         for (Player player : Bukkit.getOnlinePlayers())
             this.startTracking(player);
     }
@@ -142,22 +120,10 @@ public class PlayerCacheManager extends Manager implements Listener, AutoCloseab
         this.disable();
     }
 
-    /**
-     * Gets the snapshot of a player, which may be read from any thread
-     *
-     * @param playerId the UUID of the player
-     * @return the player's snapshot, or null if the player is not being tracked
-     */
     public PlayerSnapshot getSnapshot(UUID playerId) {
         return this.snapshots.get(playerId);
     }
 
-    /**
-     * Gets all valid snapshots of players currently in the given world. Safe to read from any thread.
-     *
-     * @param worldName the name of the world
-     * @return the snapshots of players in the world
-     */
     public List<PlayerSnapshot> getWorldSnapshots(String worldName) {
         List<PlayerSnapshot> snapshots = new ArrayList<>();
         for (PlayerSnapshot snapshot : this.snapshots.values()) {
@@ -189,8 +155,6 @@ public class PlayerCacheManager extends Manager implements Listener, AutoCloseab
         if (!FoliaCompat.isFolia() || !this.trackingEnabled)
             return;
 
-        // onEnable/reload may be invoked by PlugMan from the global thread while Folia regions are
-        // already ticking. Do not read even the player's online state until we reach its owner region.
         ThreadUtils.runOnPrimary(player, () -> this.startTrackingOnRegion(player));
     }
 
@@ -200,11 +164,10 @@ public class PlayerCacheManager extends Manager implements Listener, AutoCloseab
 
         UUID playerId = player.getUniqueId();
 
-        // Cancel any previous tracking task before replacing it
         this.cancelQuietly(this.updateTasks.remove(playerId));
 
         PlayerSnapshot snapshot = this.snapshots.computeIfAbsent(playerId, PlayerSnapshot::new);
-        this.updateSnapshot(player, snapshot); // Prime immediately so the first pass has data
+        this.updateSnapshot(player, snapshot);
 
         ScheduledTask task = ThreadUtils.runTaskTimerAtEntity(player, () -> this.updateSnapshot(player, snapshot), 1L, this.updateFrequency);
         if (!this.trackingEnabled || this.snapshots.get(playerId) != snapshot) {
@@ -215,9 +178,6 @@ public class PlayerCacheManager extends Manager implements Listener, AutoCloseab
         this.updateTasks.put(playerId, task);
     }
 
-    /**
-     * Must only be called from the region that owns the player
-     */
     private void updateSnapshot(Player player, PlayerSnapshot snapshot) {
         if (!this.trackingEnabled || this.snapshots.get(snapshot.getPlayerId()) != snapshot)
             return;
@@ -247,13 +207,10 @@ public class PlayerCacheManager extends Manager implements Listener, AutoCloseab
         try {
             task.cancel();
         } catch (Throwable e) {
-            // RoseGarden may wrap a null Folia handle if the entity scheduler was already retired, ignore
+
         }
     }
 
-    /**
-     * @return a copy of the currently tracked snapshots
-     */
     public Collection<PlayerSnapshot> getSnapshots() {
         return new ArrayList<>(this.snapshots.values());
     }

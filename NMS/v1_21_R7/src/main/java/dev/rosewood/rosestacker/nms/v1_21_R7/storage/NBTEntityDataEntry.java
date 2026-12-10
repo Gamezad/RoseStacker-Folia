@@ -56,9 +56,9 @@ public class NBTEntityDataEntry implements EntityDataEntry {
             this.setTag(rotationTagList, 0, FloatTag.valueOf(location.getYaw()));
             this.setTag(rotationTagList, 1, FloatTag.valueOf(location.getPitch()));
             nbt.put("Rotation", rotationTagList);
-            nbt.store("UUID", UUIDUtil.CODEC, UUID.randomUUID()); // Reset the UUID to resolve possible duplicates
+            nbt.store("UUID", UUIDUtil.CODEC, UUID.randomUUID());
 
-            if (nbt.getCompoundOrEmpty("BukkitValues").isEmpty()) // fix error on Spigot when looking up BukkitValues
+            if (nbt.getCompoundOrEmpty("BukkitValues").isEmpty())
                 nbt.remove("BukkitValues");
 
             Optional<net.minecraft.world.entity.EntityType<?>> optionalEntity = net.minecraft.world.entity.EntityType.byString(entityType.getKey().getKey());
@@ -75,7 +75,6 @@ public class NBTEntityDataEntry implements EntityDataEntry {
                 if (entity == null)
                     throw new NullPointerException("Unable to create entity from NBT");
 
-                // Load NBT
                 ProblemReporter.Collector reporter = new ProblemReporter.Collector();
                 ValueInput valueInput = TagValueInput.create(reporter, entity.registryAccess(), nbt);
                 if (!reporter.isEmpty())
@@ -94,7 +93,7 @@ public class NBTEntityDataEntry implements EntityDataEntry {
                 return (LivingEntity) entity.getBukkitEntity();
             }
         } catch (Exception e) {
-            e.printStackTrace();
+            dev.rosewood.rosestacker.RoseStacker.getInstance().getLogger().log(java.util.logging.Level.WARNING, "An error occurred in the RoseStacker NMS handler", e);
         }
 
         return null;

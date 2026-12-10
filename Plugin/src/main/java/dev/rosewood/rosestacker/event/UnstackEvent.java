@@ -6,11 +6,6 @@ import org.bukkit.event.Cancellable;
 import org.bukkit.event.Event;
 import org.jetbrains.annotations.NotNull;
 
-/**
- * Base event for when the size of a Stack decreases
- *
- * @param <T> The stack type
- */
 public abstract class UnstackEvent<T extends Stack<?>> extends Event implements Cancellable {
 
     private boolean cancelled;
@@ -23,9 +18,6 @@ public abstract class UnstackEvent<T extends Stack<?>> extends Event implements 
         this.cancelled = false;
     }
 
-    /**
-     * @return the Stack that is getting unstacked from
-     */
     @NotNull
     public T getStack() {
         return this.stack;
