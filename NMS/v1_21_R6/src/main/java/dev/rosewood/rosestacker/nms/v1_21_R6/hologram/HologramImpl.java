@@ -65,7 +65,7 @@ public class HologramImpl extends Hologram {
             for (Player player : players) {
                 Boolean visible = this.watchers.get(player);
                 if (visible == null)
-                    return;
+                    continue;
 
                 ((CraftPlayer) player).getHandle().connection.send(new ClientboundSetEntityDataPacket(line.getEntityId(), dataValues));
             }

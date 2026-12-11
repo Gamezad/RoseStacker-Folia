@@ -70,7 +70,7 @@ public class HologramImpl extends Hologram {
             for (Player player : players) {
                 Boolean visible = this.watchers.get(player);
                 if (visible == null)
-                    return;
+                    continue;
 
                 List<DataWatcher.Item<?>> allDataItems = new ArrayList<>(dataItems);
                 allDataItems.add(new DataWatcher.Item<>(DataWatcherRegistry.i.a(3), visible));
