@@ -65,6 +65,7 @@ import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.EntityPortalEvent;
 import org.bukkit.event.entity.EntityPotionEffectEvent;
 import org.bukkit.event.entity.EntityPotionEffectEvent.Cause;
+import org.bukkit.event.entity.EntityRemoveEvent;
 import org.bukkit.event.entity.EntitySpawnEvent;
 import org.bukkit.event.entity.EntityTargetEvent;
 import org.bukkit.event.entity.EntityTeleportEvent;
@@ -158,6 +159,31 @@ public class EntityListener implements Listener {
         }
     }
 
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onEntityRemove(EntityRemoveEvent event) {
+        Entity entity = event.getEntity();
+
+        if (entity instanceof Item item) {
+            if (!this.stackManager.isItemStackingEnabled() || this.stackManager.isWorldDisabled(item.getWorld()))
+                return;
+
+            StackedItem stackedItem = this.stackManager.getStackedItem(item);
+            if (stackedItem != null)
+                this.stackManager.removeItemStack(stackedItem);
+            return;
+        }
+
+        if (!(entity instanceof LivingEntity livingEntity))
+            return;
+
+        if (!this.stackManager.isEntityStackingEnabled() || this.stackManager.isWorldDisabled(livingEntity.getWorld()))
+            return;
+
+        StackedEntity stackedEntity = this.stackManager.getStackedEntity(livingEntity);
+        if (stackedEntity != null)
+            this.stackManager.removeEntityStack(stackedEntity);
+    }
+
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onSpawnerSpawn(SpawnerSpawnEvent event) {
         if (!(event.getEntity() instanceof LivingEntity entity) || event.getSpawner() == null)
@@ -169,7 +195,9 @@ public class EntityListener implements Listener {
         this.rosePlugin.getManager(EntityCacheManager.class).preCacheEntity(entity);
 
         PersistentDataUtils.tagSpawnedFromSpawner(entity);
-        if (this.stackManager.isEntityStackingEnabled() && !this.stackManager.isEntityStackingTemporarilyDisabled())
+        if (this.stackManager.isEntityStackingEnabled()
+                && !this.stackManager.isEntityStackingTemporarilyDisabled()
+                && this.stackManager.getStackedEntity(entity) == null)
             this.stackManager.createEntityStack(entity, true);
 
         SpawnerStackSettings stackSettings = this.stackSettingManager.getSpawnerStackSettings(event.getSpawner());
@@ -477,25 +505,28 @@ public class EntityListener implements Listener {
             event.getEntity().remove();
             ThreadUtils.runSync(transformedEntity, () -> {
                 this.stackManager.setEntityStackingTemporarilyDisabled(true);
-                LivingEntity newEntity = serialized.createEntity(transformedEntity.getLocation(), true, transformedEntity.getType());
-                if (aiDisabled)
-                    PersistentDataUtils.removeEntityAi(newEntity);
-                if (fromSpawner)
-                    PersistentDataUtils.tagSpawnedFromSpawner(newEntity);
-                StackedEntity newStack = this.stackManager.createEntityStack(newEntity, false);
-                this.stackManager.setEntityStackingTemporarilyDisabled(false);
-                if (newStack == null)
-                    return;
-
-                if (fromSpawner)
-                    newStack.getStackSettings().applySpawnerSpawnedProperties(newEntity);
-
-                stackedEntity.getDataStorage().forEach(entity -> {
+                try {
+                    LivingEntity newEntity = serialized.createEntity(transformedEntity.getLocation(), true, transformedEntity.getType());
                     if (aiDisabled)
-                        PersistentDataUtils.removeEntityAi(entity);
-                    newStack.increaseStackSize(entity, false);
-                });
-                newStack.updateDisplay();
+                        PersistentDataUtils.removeEntityAi(newEntity);
+                    if (fromSpawner)
+                        PersistentDataUtils.tagSpawnedFromSpawner(newEntity);
+                    StackedEntity newStack = this.stackManager.createEntityStack(newEntity, false);
+                    if (newStack == null)
+                        return;
+
+                    if (fromSpawner)
+                        newStack.getStackSettings().applySpawnerSpawnedProperties(newEntity);
+
+                    stackedEntity.getDataStorage().forEach(entity -> {
+                        if (aiDisabled)
+                            PersistentDataUtils.removeEntityAi(entity);
+                        newStack.increaseStackSize(entity, false);
+                    });
+                    newStack.updateDisplay();
+                } finally {
+                    this.stackManager.setEntityStackingTemporarilyDisabled(false);
+                }
             });
         } else {
 
@@ -638,7 +669,7 @@ public class EntityListener implements Listener {
         Location shearDropLocation = sheepEntity.getLocation();
         shearDropLocation.add(0, sheepEntity.getEyeHeight(), 0);
 
-        ThreadUtils.runAsync(() -> {
+        ThreadUtils.runSync(sheepEntity, () -> {
             try {
                 stackedEntity.getDataStorage().forEachTransforming(internal -> {
                     Sheep sheep = (Sheep) internal;
@@ -687,7 +718,7 @@ public class EntityListener implements Listener {
             return;
 
         AtomicInteger regrowRemaining = new AtomicInteger(regrowAmount);
-        ThreadUtils.runAsync(() -> stackedEntity.getDataStorage().forEachTransforming(internal -> {
+        ThreadUtils.runSync(sheepEntity, () -> stackedEntity.getDataStorage().forEachTransforming(internal -> {
             Sheep sheep = (Sheep) internal;
             if (shearedHandler.isSheared(sheep) && regrowRemaining.getAndDecrement() > 0) {
                 shearedHandler.setSheared(sheep, false);

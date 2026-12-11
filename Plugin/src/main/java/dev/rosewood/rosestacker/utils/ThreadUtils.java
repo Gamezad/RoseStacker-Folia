@@ -93,6 +93,9 @@ public final class ThreadUtils {
         if (!FoliaCompat.isFolia())
             return scheduler.schedule(runnable);
 
+        if (!repeating)
+            return scheduler.schedule(runnable);
+
         AtomicReference<TrackedScheduledTask> taskReference = new AtomicReference<>();
         AtomicBoolean completed = new AtomicBoolean();
         Runnable trackedRunnable = () -> {
@@ -100,14 +103,10 @@ public final class ThreadUtils {
                 completed.set(true);
                 TrackedScheduledTask trackedTask = taskReference.get();
                 if (trackedTask != null) {
-                    if (repeating) {
-                        try {
-                            trackedTask.cancel();
-                        } catch (Throwable ignored) {
+                    try {
+                        trackedTask.cancel();
+                    } catch (Throwable ignored) {
 
-                        }
-                    } else {
-                        REGION_TASKS.remove(trackedTask);
                     }
                 }
                 return;
@@ -116,25 +115,16 @@ public final class ThreadUtils {
             try {
                 runnable.run();
             } catch (RuntimeException | Error e) {
-                if (repeating) {
-                    completed.set(true);
-                    TrackedScheduledTask trackedTask = taskReference.get();
-                    if (trackedTask != null) {
-                        try {
-                            trackedTask.cancel();
-                        } catch (Throwable ignored) {
+                completed.set(true);
+                TrackedScheduledTask trackedTask = taskReference.get();
+                if (trackedTask != null) {
+                    try {
+                        trackedTask.cancel();
+                    } catch (Throwable ignored) {
 
-                        }
                     }
                 }
                 throw e;
-            } finally {
-                if (!repeating) {
-                    completed.set(true);
-                    TrackedScheduledTask trackedTask = taskReference.get();
-                    if (trackedTask != null)
-                        REGION_TASKS.remove(trackedTask);
-                }
             }
         };
 
@@ -145,12 +135,10 @@ public final class ThreadUtils {
         TrackedScheduledTask trackedTask = new TrackedScheduledTask(scheduledTask);
         taskReference.set(trackedTask);
         if (completed.get()) {
-            if (repeating) {
-                try {
-                    trackedTask.cancel();
-                } catch (Throwable ignored) {
+            try {
+                trackedTask.cancel();
+            } catch (Throwable ignored) {
 
-                }
             }
         } else {
             REGION_TASKS.add(trackedTask);

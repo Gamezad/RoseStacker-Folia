@@ -121,13 +121,11 @@ public class HologramManager extends Manager implements Listener {
 
         if (inRange) {
             hologram.addWatcher(player);
-            if (this.hideThroughWalls) {
-                try {
-                    hologram.setVisibility(player, this.nmsHandler.hasLineOfSight(player, hologram.getDisplayLocation()));
-                } catch (Throwable e) {
-
-                }
-            }
+            if (this.hideThroughWalls)
+                ThreadUtils.runTaskAtLocation(hologram.getDisplayLocation(), () -> {
+                    if (player.isOnline())
+                        hologram.setVisibility(player, this.nmsHandler.hasLineOfSight(player, hologram.getDisplayLocation()));
+                });
         } else {
             hologram.removeWatcher(player);
         }

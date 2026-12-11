@@ -75,7 +75,8 @@ public abstract class Hologram {
     }
 
     public void delete() {
-        this.watchers.keySet().forEach(this::delete);
+        for (Player player : this.currentWatchers())
+            this.delete(player);
         this.watchers.clear();
     }
 
@@ -88,19 +89,28 @@ public abstract class Hologram {
         for (int i = 0; i < text.size(); i++)
             this.hologramLines.get(i).setText(text.get(i));
 
-        this.update(this.watchers.keySet(), false);
+        this.update(this.currentWatchers(), false);
+    }
+
+    private List<Player> currentWatchers() {
+        synchronized (this.watchers) {
+            return new ArrayList<>(this.watchers.keySet());
+        }
     }
 
     private void createLines(List<String> text) {
-        this.watchers.keySet().forEach(this::delete);
+        List<Player> existing = this.currentWatchers();
+        for (Player player : existing)
+            this.delete(player);
         this.hologramLines.clear();
         for (int i = 0; i < text.size(); i++) {
             double offset = (text.size() - i - 1) * LINE_OFFSET;
             Location lineLocation = this.location.clone().add(0, offset, 0);
             this.hologramLines.add(new HologramLine(this.entityIdSupplier.get(), lineLocation, text.get(i)));
         }
-        this.watchers.keySet().forEach(this::create);
-        this.update(this.watchers.keySet(), true);
+        for (Player player : existing)
+            this.create(player);
+        this.update(existing, true);
     }
 
     protected abstract void create(Player player);

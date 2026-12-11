@@ -27,7 +27,7 @@ public class StackedItem extends Stack<ItemStackSettings> implements Comparable<
     private static final char MAGIC_LESS_THAN = '\uFDD1';
     private static final char MAGIC_POUND     = '\uFDD2';
 
-    private int size;
+    private volatile int size;
     private volatile Item item;
 
     private ItemStackSettings stackSettings;
@@ -116,7 +116,9 @@ public class StackedItem extends Stack<ItemStackSettings> implements Comparable<
         }
 
         ItemStack itemStack = this.item.getItemStack();
-        itemStack.setAmount(Math.min(this.size, itemStack.getMaxStackSize()));
+        int displayAmount = Math.min(this.size, itemStack.getMaxStackSize());
+        if (itemStack.getAmount() != displayAmount)
+            itemStack.setAmount(displayAmount);
 
         if (itemStack.getType() == Material.AIR)
             return;
@@ -160,7 +162,9 @@ public class StackedItem extends Stack<ItemStackSettings> implements Comparable<
                 int despawnRate = NMSAdapter.getHandler().getItemDespawnRate(this.item);
                 int ticksLeft = despawnRate - this.getAge();
                 int secondsLeft = ticksLeft / 20;
-                timer = String.format("%d:%02d", secondsLeft / 60, secondsLeft % 60);
+                int minutes = secondsLeft / 60;
+                int seconds = secondsLeft % 60;
+                timer = minutes + ":" + (seconds < 10 ? "0" : "") + seconds;
             }
             placeholdersBuilder.add("timer", timer);
         }

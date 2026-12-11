@@ -86,12 +86,12 @@ public class EntityCacheManager extends Manager {
                 center.getZ() + radius
         );
 
-        int minX = (int) boundingBox.getMinX() >> 4;
-        int maxX = (int) boundingBox.getMaxX() >> 4;
-        int minY = (int) boundingBox.getMinY() >> 4;
-        int maxY = (int) boundingBox.getMaxY() >> 4;
-        int minZ = (int) boundingBox.getMinZ() >> 4;
-        int maxZ = (int) boundingBox.getMaxZ() >> 4;
+        int minX = (int) Math.floor(boundingBox.getMinX()) >> 4;
+        int maxX = (int) Math.floor(boundingBox.getMaxX()) >> 4;
+        int minY = (int) Math.floor(boundingBox.getMinY()) >> 4;
+        int maxY = (int) Math.floor(boundingBox.getMaxY()) >> 4;
+        int minZ = (int) Math.floor(boundingBox.getMinZ()) >> 4;
+        int maxZ = (int) Math.floor(boundingBox.getMaxZ()) >> 4;
 
         Location location = center.clone();
         for (int x = minX; x <= maxX; x++) {
@@ -149,20 +149,19 @@ public class EntityCacheManager extends Manager {
         int minY = world.getMinHeight() >> 4;
         int maxY = world.getMaxHeight() >> 4;
 
-        Set<Entity> entities = new HashSet<>();
+        Set<Entity> nearbyEntities = new HashSet<>();
         for (int y = minY; y <= maxY; y++) {
             Collection<Entity> chunkEntities = this.entityCache.get(new ChunkLocation(world.getName(), x, y, z));
-            if (chunkEntities != null)
-                entities.addAll(chunkEntities);
-        }
-
-        Set<Entity> nearbyEntities = new HashSet<>();
-        for (Entity entity : entities) {
-            if (!FoliaCompat.canUseEntity(entity))
+            if (chunkEntities == null)
                 continue;
 
-            if (predicate.test(entity) && entity.isValid())
-                nearbyEntities.add(entity);
+            for (Entity entity : chunkEntities) {
+                if (!FoliaCompat.canUseEntity(entity))
+                    continue;
+
+                if (predicate.test(entity) && entity.isValid())
+                    nearbyEntities.add(entity);
+            }
         }
 
         return nearbyEntities;
@@ -173,7 +172,7 @@ public class EntityCacheManager extends Manager {
             return;
 
         Location location = entity.getLocation();
-        ChunkLocation chunkLocation = new ChunkLocation(entity.getWorld().getName(), (int) location.getX() >> 4, (int) location.getY() >> 4, (int) location.getZ() >> 4);
+        ChunkLocation chunkLocation = new ChunkLocation(entity.getWorld().getName(), (int) Math.floor(location.getX()) >> 4, (int) Math.floor(location.getY()) >> 4, (int) Math.floor(location.getZ()) >> 4);
         Collection<Entity> entities = this.entityCache.computeIfAbsent(chunkLocation, k -> this.createCollection());
         entities.add(entity);
     }
@@ -191,7 +190,7 @@ public class EntityCacheManager extends Manager {
                 if (type == VersionUtils.ITEM || !type.isAlive() || type == EntityType.PLAYER || type == EntityType.ARMOR_STAND)
                     continue;
 
-                ChunkLocation chunkLocation = new ChunkLocation(worldName, (int) entity.getX() >> 4, (int) entity.getY() >> 4, (int) entity.getZ() >> 4);
+                ChunkLocation chunkLocation = new ChunkLocation(worldName, (int) Math.floor(entity.getX()) >> 4, (int) Math.floor(entity.getY()) >> 4, (int) Math.floor(entity.getZ()) >> 4);
                 Collection<Entity> cacheEntities = this.entityCache.computeIfAbsent(chunkLocation, k -> this.createCollection());
                 cacheEntities.add(entity);
             }
@@ -203,7 +202,7 @@ public class EntityCacheManager extends Manager {
                     continue;
 
                 entity.getLocation(location);
-                ChunkLocation chunkLocation = new ChunkLocation(worldName, (int) location.getX() >> 4, (int) location.getY() >> 4, (int) location.getZ() >> 4);
+                ChunkLocation chunkLocation = new ChunkLocation(worldName, (int) Math.floor(location.getX()) >> 4, (int) Math.floor(location.getY()) >> 4, (int) Math.floor(location.getZ()) >> 4);
                 Collection<Entity> cacheEntities = this.entityCache.computeIfAbsent(chunkLocation, k -> this.createCollection());
                 cacheEntities.add(entity);
             }
@@ -240,7 +239,7 @@ public class EntityCacheManager extends Manager {
                     continue;
 
                 entity.getLocation(location);
-                ChunkLocation chunkLocation = new ChunkLocation(world.getName(), (int) location.getX() >> 4, (int) location.getY() >> 4, (int) location.getZ() >> 4);
+                ChunkLocation chunkLocation = new ChunkLocation(world.getName(), (int) Math.floor(location.getX()) >> 4, (int) Math.floor(location.getY()) >> 4, (int) Math.floor(location.getZ()) >> 4);
                 Collection<Entity> entities = this.entityCache.computeIfAbsent(chunkLocation, k -> this.createCollection());
                 entities.add(entity);
             }

@@ -29,15 +29,20 @@ public class StatsCommand extends BaseRoseCommand {
 
         int threadAmount = stackManager.getStackingThreads().size();
 
-        int entityStackAmount = stackManager.getStackedEntities().size();
-        int itemStackAmount = stackManager.getStackedItems().size();
-        int blockStackAmount = stackManager.getStackedBlocks().size();
-        int spawnerStackAmount = stackManager.getStackedSpawners().size();
+        var entityStacks = stackManager.getStackedEntities();
+        var itemStacks = stackManager.getStackedItems();
+        var blockStacks = stackManager.getStackedBlocks();
+        var spawnerStacks = stackManager.getStackedSpawners();
 
-        int entityAmount = stackManager.getStackedEntities().values().stream().mapToInt(Stack::getStackSize).sum();
-        int itemAmount = stackManager.getStackedItems().values().stream().mapToInt(Stack::getStackSize).sum();
-        int blockAmount = stackManager.getStackedBlocks().values().stream().mapToInt(Stack::getStackSize).sum();
-        int spawnerAmount = stackManager.getStackedSpawners().values().stream().mapToInt(Stack::getStackSize).sum();
+        int entityStackAmount = entityStacks.size();
+        int itemStackAmount = itemStacks.size();
+        int blockStackAmount = blockStacks.size();
+        int spawnerStackAmount = spawnerStacks.size();
+
+        int entityAmount = entityStacks.values().stream().mapToInt(Stack::getStackSize).sum();
+        int itemAmount = itemStacks.values().stream().mapToInt(Stack::getStackSize).sum();
+        int blockAmount = blockStacks.values().stream().mapToInt(Stack::getStackSize).sum();
+        int spawnerAmount = spawnerStacks.values().stream().mapToInt(Stack::getStackSize).sum();
 
         localeManager.sendCommandMessage(context.getSender(), "command-stats-header");
         localeManager.sendSimpleCommandMessage(context.getSender(), "command-stats-threads", StringPlaceholders.of("amount", StackerUtils.formatNumber(threadAmount)));

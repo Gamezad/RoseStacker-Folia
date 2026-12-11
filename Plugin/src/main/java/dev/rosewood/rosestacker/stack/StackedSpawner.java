@@ -58,7 +58,9 @@ public class StackedSpawner extends Stack<SpawnerStackSettings> {
                 this.size = storedSize;
         }
 
-        this.stackSettings = RoseStacker.getInstance().getManager(StackSettingManager.class).getSpawnerStackSettings(this.spawnerTile.getSpawnerType());
+        this.stackSettings = this.spawnerTile != null
+                ? RoseStacker.getInstance().getManager(StackSettingManager.class).getSpawnerStackSettings(this.spawnerTile.getSpawnerType())
+                : RoseStacker.getInstance().getManager(StackSettingManager.class).getSpawnerStackSettings(SpawnerType.empty());
 
         ThreadUtils.runOnPrimary(spawner.getLocation(), () -> this.updateSpawnerProperties(true));
         if (updateDisplay)

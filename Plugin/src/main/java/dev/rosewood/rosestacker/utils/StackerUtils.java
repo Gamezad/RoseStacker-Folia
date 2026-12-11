@@ -14,6 +14,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.bukkit.Color;
@@ -42,7 +43,6 @@ public final class StackerUtils {
     public static final DustOptions UNSTACKABLE_DUST_OPTIONS = new DustOptions(Color.fromRGB(0xFF0000), 1.5F);
 
     public static final Random RANDOM = new Random();
-    public static final Random SEEDED_RANDOM = new Random();
     private static Set<EntityType> cachedStackableEntityTypes;
 
     private static final ThreadLocal<CachedFormatter> THREAD_FORMATTERS = ThreadLocal.withInitial(CachedFormatter::new);
@@ -70,7 +70,8 @@ public final class StackerUtils {
             min = max;
             max = temp;
         }
-        return RANDOM.nextInt(max - min + 1) + min;
+        ThreadLocalRandom random = ThreadLocalRandom.current();
+        return random.nextInt(min, max + 1);
     }
 
     public static int seededRandomInRange(long seed, int min, int max) {
@@ -82,8 +83,8 @@ public final class StackerUtils {
             min = max;
             max = temp;
         }
-        SEEDED_RANDOM.setSeed(seed);
-        return SEEDED_RANDOM.nextInt(max - min + 1) + min;
+        Random random = new Random(seed);
+        return random.nextInt(max - min + 1) + min;
     }
 
     public static Set<EntityType> getStackableEntityTypes() {
@@ -98,7 +99,7 @@ public final class StackerUtils {
     }
 
     public static boolean passesChance(double chance) {
-        return RANDOM.nextDouble() <= chance;
+        return ThreadLocalRandom.current().nextDouble() <= chance;
     }
 
     public static int countPassedChances(double chance, int attempts) {
@@ -113,9 +114,10 @@ public final class StackerUtils {
             return passes;
         }
 
+        ThreadLocalRandom random = ThreadLocalRandom.current();
         double mean = attempts * chance;
         double stdDev = Math.sqrt(attempts * chance) * (1 - chance);
-        return (int) Math.round(RANDOM.nextGaussian(mean, stdDev));
+        return (int) Math.round(random.nextGaussian(mean, stdDev));
     }
 
     public static void dropExperience(Location location, long lowerBound, long upperBound, int step) {
@@ -123,17 +125,18 @@ public final class StackerUtils {
         if (world == null)
             return;
 
-        long experience = RANDOM.nextLong(upperBound - lowerBound + 1) + lowerBound;
+        ThreadLocalRandom random = ThreadLocalRandom.current();
+        long experience = random.nextLong(upperBound - lowerBound + 1) + lowerBound;
 
         int chunkAmount = Math.max(2, step);
         while (experience > chunkAmount) {
-            EntitySpawnUtil.spawn(location.clone().add(RANDOM.nextDouble() - 0.5, RANDOM.nextDouble() - 0.5, RANDOM.nextDouble() - 0.5), ExperienceOrb.class, x -> x.setExperience(chunkAmount));
+            EntitySpawnUtil.spawn(location.clone().add(random.nextDouble() - 0.5, random.nextDouble() - 0.5, random.nextDouble() - 0.5), ExperienceOrb.class, x -> x.setExperience(chunkAmount));
             experience -= chunkAmount;
         }
 
         if (experience > 0) {
             int fExperience = (int) experience;
-            EntitySpawnUtil.spawn(location.clone().add(RANDOM.nextDouble() - 0.5, RANDOM.nextDouble() - 0.5, RANDOM.nextDouble() - 0.5), ExperienceOrb.class, x -> x.setExperience(fExperience));
+            EntitySpawnUtil.spawn(location.clone().add(random.nextDouble() - 0.5, random.nextDouble() - 0.5, random.nextDouble() - 0.5), ExperienceOrb.class, x -> x.setExperience(fExperience));
         }
     }
 

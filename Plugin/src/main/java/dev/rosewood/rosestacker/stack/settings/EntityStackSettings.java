@@ -326,6 +326,9 @@ public class EntityStackSettings extends StackSettings {
         private final StackConditions.StackCondition<T> condition;
         private boolean enabled;
         private boolean displayedWarning;
+        private volatile Class<?> checkedClass1;
+        private volatile Class<?> checkedClass2;
+        private volatile boolean classesApplicable;
 
         public StackConditionEntry(StackConditions.StackCondition<T> condition) {
             this.condition = condition;
@@ -339,8 +342,16 @@ public class EntityStackSettings extends StackSettings {
             if (!this.enabled)
                 return EntityStackComparisonResult.CAN_STACK;
 
-            Class<?> requiredClass = this.condition.clazz();
-            if (!requiredClass.isAssignableFrom(entity1.getClass()) || !requiredClass.isAssignableFrom(entity2.getClass())) {
+            Class<?> entityClass1 = entity1.getClass();
+            Class<?> entityClass2 = entity2.getClass();
+            if (this.checkedClass1 != entityClass1 || this.checkedClass2 != entityClass2) {
+                Class<?> requiredClass = this.condition.clazz();
+                this.classesApplicable = requiredClass.isAssignableFrom(entityClass1) && requiredClass.isAssignableFrom(entityClass2);
+                this.checkedClass1 = entityClass1;
+                this.checkedClass2 = entityClass2;
+            }
+
+            if (!this.classesApplicable) {
                 this.printWarning(entity1, entity2);
                 return EntityStackComparisonResult.DIFFERENT_ENTITY_TYPES;
             }

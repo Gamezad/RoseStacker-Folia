@@ -82,6 +82,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
     private final static int FOLIA_ITEM_NAMETAG_BATCH_SIZE = 2048;
     private final static int FOLIA_ITEM_NAMETAG_TASKS_PER_TICK = 128;
     private final static int FOLIA_ITEM_TASK_SPREAD_TICKS = 20;
+    private final static long FOLIA_ITEM_TASK_MAX_QUEUED_NANOS = 15_000_000_000L;
 
     private final static Cache<UUID, Boolean> REMOVED_ENTITIES = CacheBuilder.newBuilder().expireAfterWrite(5, TimeUnit.SECONDS).build();
 
@@ -106,8 +107,8 @@ public class StackingThread implements StackingLogic, AutoCloseable {
     private final Map<UUID, StackedItem> stackedItems;
     private final Map<StackedItem, ItemMergeIndexEntry> indexedItemStacks;
     private final Map<ItemMergeKey, Map<ItemMergeBucket, Set<StackedItem>>> itemMergeIndex;
-    private final Set<StackedItem> foliaItemStackTasksPending;
-    private final Set<StackedItem> foliaItemNametagTasksPending;
+    private final Map<StackedItem, Long> foliaItemStackTasksPending;
+    private final Map<StackedItem, Long> foliaItemNametagTasksPending;
     private final Map<Chunk, StackChunkData> stackChunkData;
 
     private final boolean dynamicEntityTags, dynamicItemTags;
@@ -155,8 +156,8 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         this.stackedItems = new ConcurrentHashMap<>();
         this.indexedItemStacks = new ConcurrentHashMap<>();
         this.itemMergeIndex = new ConcurrentHashMap<>();
-        this.foliaItemStackTasksPending = ConcurrentHashMap.newKeySet();
-        this.foliaItemNametagTasksPending = ConcurrentHashMap.newKeySet();
+        this.foliaItemStackTasksPending = new ConcurrentHashMap<>();
+        this.foliaItemNametagTasksPending = new ConcurrentHashMap<>();
         this.stackChunkData = new ConcurrentHashMap<>();
 
         this.dynamicEntityTags = SettingKey.ENTITY_DISPLAY_TAGS.get() && SettingKey.ENTITY_DYNAMIC_TAG_VIEW_RANGE_ENABLED.get();
@@ -422,6 +423,9 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         boolean updateItemNametags = SettingKey.ITEM_DISPLAY_DESPAWN_TIMER_PLACEHOLDER.get();
         int spreadTicks = (int) Math.max(1L, Math.min(FOLIA_ITEM_TASK_SPREAD_TICKS, SettingKey.ITEM_STACK_FREQUENCY.get()));
         int batchLimit = Math.min(FOLIA_ITEM_STACK_BATCH_SIZE, FOLIA_ITEM_STACK_TASKS_PER_TICK * spreadTicks);
+        long now = System.nanoTime();
+        long expireBefore = now - FOLIA_ITEM_TASK_MAX_QUEUED_NANOS;
+        this.foliaItemStackTasksPending.values().removeIf(queuedAt -> queuedAt < expireBefore);
         int inFlightCapacity = FOLIA_ITEM_STACK_BATCH_SIZE - this.foliaItemStackTasksPending.size();
         if (inFlightCapacity <= 0)
             return;
@@ -445,7 +449,9 @@ public class StackingThread implements StackingLogic, AutoCloseable {
                     this.removeItemStack(stackedItem);
                     continue;
                 }
-                if (!this.foliaItemStackTasksPending.add(stackedItem))
+                if (!this.foliaItemStackTasksPending.containsKey(stackedItem))
+                    this.foliaItemStackTasksPending.put(stackedItem, now);
+                else
                     continue;
 
                 long delay = 1L + (i % spreadTicks);
@@ -508,6 +514,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
             if (this.dynamicItemTags) {
                 items = this.stackedItems.values().stream()
                         .map(StackedItem::getItem)
+                        .filter(Objects::nonNull)
                         .toList();
             }
 
@@ -646,6 +653,9 @@ public class StackingThread implements StackingLogic, AutoCloseable {
 
         int spreadTicks = (int) Math.max(1L, Math.min(FOLIA_ITEM_TASK_SPREAD_TICKS, SettingKey.NAMETAG_UPDATE_FREQUENCY.get()));
         int batchLimit = Math.min(FOLIA_ITEM_NAMETAG_BATCH_SIZE, FOLIA_ITEM_NAMETAG_TASKS_PER_TICK * spreadTicks);
+        long now = System.nanoTime();
+        long expireBefore = now - FOLIA_ITEM_TASK_MAX_QUEUED_NANOS;
+        this.foliaItemNametagTasksPending.values().removeIf(queuedAt -> queuedAt < expireBefore);
         int inFlightCapacity = FOLIA_ITEM_NAMETAG_BATCH_SIZE - this.foliaItemNametagTasksPending.size();
         if (inFlightCapacity <= 0)
             return;
@@ -668,7 +678,9 @@ public class StackingThread implements StackingLogic, AutoCloseable {
                 this.removeItemStack(stackedItem);
                 continue;
             }
-            if (!this.foliaItemNametagTasksPending.add(stackedItem))
+            if (!this.foliaItemNametagTasksPending.containsKey(stackedItem))
+                this.foliaItemNametagTasksPending.put(stackedItem, now);
+            else
                 continue;
 
             long delay = 1L + (scheduled % spreadTicks);
@@ -1054,7 +1066,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         LivingEntity entity = stackedEntity.getEntity();
         if (entity != null) {
             UUID key = stackedEntity.getEntity().getUniqueId();
-            this.stackedEntities.remove(key);
+            this.stackedEntities.remove(key, stackedEntity);
             this.setRemoved(entity);
         } else {
 
@@ -1074,7 +1086,7 @@ public class StackingThread implements StackingLogic, AutoCloseable {
         Item item = stackedItem.getItem();
         if (item != null) {
             UUID key = stackedItem.getItem().getUniqueId();
-            this.stackedItems.remove(key);
+            this.stackedItems.remove(key, stackedItem);
             this.setRemoved(item);
         } else {
 
@@ -1130,7 +1142,10 @@ public class StackingThread implements StackingLogic, AutoCloseable {
             toRemove.stream().map(StackedEntity::getEntity).forEach(this::setRemoved);
             toRemove.stream().map(StackedEntity::getEntity).forEach(LivingEntity::remove);
         }
-        this.stackedEntities.values().removeIf(toRemove::contains);
+        Set<UUID> removedEntityIds = toRemove.stream()
+                .map(x -> x.getEntity().getUniqueId())
+                .collect(java.util.stream.Collectors.toSet());
+        this.stackedEntities.keySet().removeAll(removedEntityIds);
 
         return toRemove.size();
     }
@@ -1160,7 +1175,10 @@ public class StackingThread implements StackingLogic, AutoCloseable {
             toRemove.stream().map(StackedItem::getItem).forEach(this::setRemoved);
             toRemove.stream().map(StackedItem::getItem).forEach(Item::remove);
         }
-        this.stackedItems.values().removeIf(toRemove::contains);
+        Set<UUID> removedItemIds = toRemove.stream()
+                .map(x -> x.getItem().getUniqueId())
+                .collect(java.util.stream.Collectors.toSet());
+        this.stackedItems.keySet().removeAll(removedItemIds);
 
         return toRemove.size();
     }
@@ -1396,17 +1414,20 @@ public class StackingThread implements StackingLogic, AutoCloseable {
 
             ThreadUtils.runSync(location, () -> {
                 this.stackManager.setEntityStackingTemporarilyDisabled(true);
-                for (StackedEntity stackedEntity : newStackedEntities) {
-                    LivingEntity entity = stackedEntity.getEntity();
-                    this.entityCacheManager.preCacheEntity(entity);
-                    nmsHandler.spawnExistingEntity(stackedEntity.getEntity(), spawnReason, SettingKey.SPAWNER_BYPASS_REGION_SPAWNING_RULES.get());
-                    if (removeAi)
-                        PersistentDataUtils.removeEntityAi(entity);
-                    entity.setVelocity(Vector.getRandom().multiply(0.01));
-                    this.addEntityStack(stackedEntity);
-                    stackedEntity.updateDisplay();
+                try {
+                    for (StackedEntity stackedEntity : newStackedEntities) {
+                        LivingEntity entity = stackedEntity.getEntity();
+                        this.entityCacheManager.preCacheEntity(entity);
+                        nmsHandler.spawnExistingEntity(stackedEntity.getEntity(), spawnReason, SettingKey.SPAWNER_BYPASS_REGION_SPAWNING_RULES.get());
+                        if (removeAi)
+                            PersistentDataUtils.removeEntityAi(entity);
+                        entity.setVelocity(Vector.getRandom().multiply(0.01));
+                        this.addEntityStack(stackedEntity);
+                        stackedEntity.updateDisplay();
+                    }
+                } finally {
+                    this.stackManager.setEntityStackingTemporarilyDisabled(false);
                 }
-                this.stackManager.setEntityStackingTemporarilyDisabled(false);
             });
         };
 
@@ -1474,23 +1495,25 @@ public class StackingThread implements StackingLogic, AutoCloseable {
 
         this.stackManager.setEntityStackingTemporarilyDisabled(true);
 
-        for (Map.Entry<ItemStack, Integer> entry : itemStackAmounts.entrySet()) {
-            if (entry.getValue() <= 0)
-                continue;
+        try {
+            for (Map.Entry<ItemStack, Integer> entry : itemStackAmounts.entrySet()) {
+                if (entry.getValue() <= 0)
+                    continue;
 
-            Item item;
-            if (dropNaturally) {
-                item = location.getWorld().dropItemNaturally(location, entry.getKey());
-            } else {
-                item = location.getWorld().dropItem(location, entry.getKey());
+                Item item;
+                if (dropNaturally) {
+                    item = location.getWorld().dropItemNaturally(location, entry.getKey());
+                } else {
+                    item = location.getWorld().dropItem(location, entry.getKey());
+                }
+
+                StackedItem stackedItem = new StackedItem(entry.getValue(), item);
+                this.addItemStack(stackedItem);
+                stackedItem.updateDisplay();
             }
-
-            StackedItem stackedItem = new StackedItem(entry.getValue(), item);
-            this.addItemStack(stackedItem);
-            stackedItem.updateDisplay();
+        } finally {
+            this.stackManager.setEntityStackingTemporarilyDisabled(false);
         }
-
-        this.stackManager.setEntityStackingTemporarilyDisabled(false);
     }
 
     @Override
@@ -1513,18 +1536,21 @@ public class StackingThread implements StackingLogic, AutoCloseable {
 
         this.stackManager.setEntityStackingTemporarilyDisabled(true);
 
-        Item item;
-        if (dropNaturally) {
-            item = location.getWorld().dropItemNaturally(location, itemStack);
-        } else {
-            item = location.getWorld().dropItem(location, itemStack);
+        StackedItem stackedItem = null;
+        try {
+            Item item;
+            if (dropNaturally) {
+                item = location.getWorld().dropItemNaturally(location, itemStack);
+            } else {
+                item = location.getWorld().dropItem(location, itemStack);
+            }
+
+            stackedItem = this.createItemStack(item, false);
+            if (stackedItem != null)
+                stackedItem.setStackSize(amount);
+        } finally {
+            this.stackManager.setEntityStackingTemporarilyDisabled(false);
         }
-
-        StackedItem stackedItem = this.createItemStack(item, false);
-        if (stackedItem != null)
-            stackedItem.setStackSize(amount);
-
-        this.stackManager.setEntityStackingTemporarilyDisabled(false);
 
         return stackedItem;
     }

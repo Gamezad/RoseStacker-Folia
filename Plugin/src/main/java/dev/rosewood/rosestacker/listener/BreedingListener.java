@@ -88,6 +88,20 @@ public class BreedingListener implements Listener {
 
         event.setCancelled(true);
 
+        boolean creativeMode = player.getGameMode() == GameMode.CREATIVE;
+        java.util.function.BiConsumer<Player, ItemStack> refundFood = (refundPlayer, foodClone) -> {
+            if (creativeMode)
+                return;
+
+            ItemStack slotItem = refundPlayer.getInventory().getItem(event.getHand());
+            if (slotItem != null && slotItem.getAmount() > 0 && slotItem.isSimilar(foodClone)) {
+                slotItem.setAmount(slotItem.getAmount() + 2);
+            } else {
+                foodClone.setAmount(2);
+                refundPlayer.getWorld().dropItemNaturally(refundPlayer.getLocation(), foodClone);
+            }
+        };
+
         int totalChildren;
         if (player.getGameMode() != GameMode.CREATIVE) {
             int requiredFood = Math.min(stackSize, breedingItem.getAmount());
@@ -135,7 +149,7 @@ public class BreedingListener implements Listener {
                     Bukkit.getPluginManager().callEvent(breedEvent);
                     if (breedEvent.isCancelled()) {
                         child.remove();
-                        breedingItem.setAmount(breedingItem.getAmount() + 2);
+                        refundFood.accept(player, breedingItemCopy);
                     } else {
                         totalExperience += breedEvent.getExperience();
                     }

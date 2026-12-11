@@ -232,7 +232,7 @@ public class BlockListener implements Listener {
                 stackedBlock.setStackSize(0);
                 block.setType(Material.AIR);
             } else {
-                stackedBlock.increaseStackSize(-1);
+                stackedBlock.increaseStackSize(-breakAmount);
             }
 
             if (stackedBlock.getStackSize() <= 1)
@@ -388,11 +388,12 @@ public class BlockListener implements Listener {
         boolean stackedBlockProtection = SettingKey.BLOCK_EXPLOSION_PROTECTION.get() && this.stackManager.isBlockStackingEnabled();
         boolean stackedSpawnerProtection = SettingKey.SPAWNER_EXPLOSION_PROTECTION.get() && this.stackManager.isSpawnerStackingEnabled();
 
-        for (Block block : new ArrayList<>(blockList)) {
+        for (int i = blockList.size() - 1; i >= 0; i--) {
+            Block block = blockList.get(i);
             StackedBlock stackedBlock = this.stackManager.getStackedBlock(block);
             StackedSpawner stackedSpawner = this.stackManager.getStackedSpawner(block);
             if (stackedBlock != null) {
-                blockList.remove(block);
+                blockList.remove(i);
 
                 if (stackedBlockProtection)
                     continue;
@@ -447,7 +448,7 @@ public class BlockListener implements Listener {
                     }
                 });
             } else if (stackedSpawner != null) {
-                blockList.remove(block);
+                blockList.remove(i);
 
                 if (stackedSpawnerProtection)
                     continue;

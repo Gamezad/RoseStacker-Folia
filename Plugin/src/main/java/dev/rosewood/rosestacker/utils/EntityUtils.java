@@ -8,6 +8,7 @@ import dev.rosewood.rosestacker.nms.NMSAdapter;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -40,7 +41,7 @@ public final class EntityUtils {
 
     private static final boolean HAS_FROM_MOB_SPAWNER = NMSUtil.isPaper() && NMSUtil.getVersionNumber() >= 19;
     private static final Random RANDOM = new Random();
-    private static Map<EntityType, BoundingBox> cachedBoundingBoxes;
+    private static final Map<EntityType, BoundingBox> cachedBoundingBoxes = new ConcurrentHashMap<>();
 
     private static final Cache<ChunkLocation, ChunkSnapshot> chunkSnapshotCache = CacheBuilder.newBuilder()
             .expireAfterWrite(3, TimeUnit.SECONDS)
@@ -197,9 +198,6 @@ public final class EntityUtils {
     }
 
     public static BoundingBox getBoundingBox(EntityType entityType, Location location) {
-        if (cachedBoundingBoxes == null)
-            cachedBoundingBoxes = new HashMap<>();
-
         if (entityType == EntityType.SLIME || entityType == EntityType.MAGMA_CUBE)
             return new BoundingBox(-2.1, 0, -2.1, 2.1, 2.1, 2.1).shift(location.clone().subtract(0.5, 0, 0.5));
 
@@ -250,7 +248,7 @@ public final class EntityUtils {
     }
 
     public static void clearCache() {
-        cachedBoundingBoxes = null;
+        cachedBoundingBoxes.clear();
     }
 
     private record ChunkLocation(String world, int x, int z) { }

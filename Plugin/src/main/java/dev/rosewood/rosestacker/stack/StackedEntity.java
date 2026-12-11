@@ -68,14 +68,14 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
     private static boolean killerPropagationErrorLogged;
     private static volatile CachedMultikillEnchantment multikillEnchantment;
 
-    private LivingEntity entity;
+    private volatile LivingEntity entity;
     private StackedEntityDataStorage stackedEntityDataStorage;
     private int npcCheckCounter;
     private boolean npc;
 
     private String displayName;
     private boolean displayNameVisible;
-    private double x, y, z;
+    private volatile double x, y, z;
 
     private EntityStackSettings stackSettings;
 
@@ -171,8 +171,15 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
         LivingEntity oldEntity = this.entity;
 
         stackManager.setEntityStackingTemporarilyDisabled(true);
-        this.entity = this.stackedEntityDataStorage.pop().createEntity(oldEntity.getLocation(), true, oldEntity.getType());
-        stackManager.setEntityStackingTemporarilyDisabled(false);
+        LivingEntity poppedEntity;
+        try {
+            poppedEntity = this.stackedEntityDataStorage.pop().createEntity(oldEntity.getLocation(), true, oldEntity.getType());
+        } finally {
+            stackManager.setEntityStackingTemporarilyDisabled(false);
+        }
+        if (poppedEntity == null)
+            return null;
+        this.entity = poppedEntity;
         this.stackSettings.applyUnstackProperties(this.entity, oldEntity);
         stackManager.updateStackedEntityKey(oldEntity, this);
         entityCacheManager.preCacheEntity(this.entity);
@@ -586,7 +593,7 @@ public class StackedEntity extends Stack<EntityStackSettings> implements Compara
             return 0;
 
         if (SettingKey.ENTITY_STACK_FLYING_DOWNWARDS.get() && this.stackSettings.getEntityTypeData().flyingMob())
-            return entity1.getLocation().getY() < entity2.getLocation().getY() ? 3 : -3;
+            return entity1.getY() < entity2.getY() ? 3 : -3;
 
         if (this.getStackSize() == stack2.getStackSize())
             return entity1.getTicksLived() > entity2.getTicksLived() ? 2 : -2;

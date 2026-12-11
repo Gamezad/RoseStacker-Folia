@@ -64,8 +64,8 @@ public class StackManager extends Manager implements StackingLogic {
     private ScheduledTask autosaveTask;
     private boolean dataSavedBeforePluginDisable;
 
-    private boolean isEntityStackingTemporarilyDisabled;
-    private boolean isEntityUnstackingTemporarilyDisabled;
+    private volatile boolean isEntityStackingTemporarilyDisabled;
+    private volatile boolean isEntityUnstackingTemporarilyDisabled;
 
     private StackedEntityDataStorageType entityDataStorageType;
 
